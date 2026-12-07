@@ -1,0 +1,12 @@
+{
+  "narrative": "Twelve adverse events were reported in six subjects in study FRC-101. Most were CTCAE Grade 1 or 2 (seven events). Five events were Grade 3 or higher: neutropenia (Grade 3) and febrile neutropenia (Grade 4, serious) in subject 002, both reported as related and recovering; alanine aminotransferase increased (Grade 3) in subject 003, reported as related and not recovered; pneumonia (Grade 3, serious) in subject 005, reported as not related and recovered; and sepsis (Grade 5, serious, fatal) in subject 006, reported as not related. Three events met seriousness criteria. One event had a fatal outcome.",
+  "eventsRequiringAttention": [
+    "FRC-101-002: Neutropenia, Grade 3",
+    "FRC-101-002: Febrile neutropenia, Grade 4",
+    "FRC-101-003: Alanine aminotransferase increased, Grade 3",
+    "FRC-101-005: Pneumonia, Grade 3",
+    "FRC-101-006: Sepsis, Grade 5"
+  ],
+  "confidence": 0.86,
+  "confidence_rationale": "All counts and grades come directly from the structured summary; the narrative adds no interpretation beyond the reported relatedness."
+}

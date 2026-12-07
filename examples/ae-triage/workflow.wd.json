@@ -1,0 +1,95 @@
+{
+  "name": "ae-triage",
+  "namespace": "demo",
+  "title": "Adverse Event Triage",
+  "description": "Summarise an adverse event listing, have an agent draft a safety narrative, and have a person review it.",
+  "steps": [
+    {
+      "id": "summarize-events",
+      "name": "Summarise Events",
+      "type": "creation",
+      "executor": "script",
+      "description": "Counts events by CTCAE grade and lists serious and Grade 3+ events.",
+      "script": {
+        "command": "python scripts/summarize_ae.py"
+      }
+    },
+    {
+      "id": "draft-narrative",
+      "name": "Draft Safety Narrative",
+      "type": "creation",
+      "executor": "agent",
+      "autonomyLevel": "L4",
+      "description": "An agent drafts a short safety narrative from the summary.",
+      "agent": {
+        "model": "anthropic/claude-haiku-5-5",
+        "prompt": "You are drafting a safety narrative for a medical reviewer from the adverse event summary in steps['summarize-events']. Return JSON with: 'narrative' (one paragraph, factual, no speculation about causality beyond the reported relatedness), and 'eventsRequiringAttention' (a list of short strings, one per serious or CTCAE Grade 3 or higher event, as 'SUBJECT: TERM, Grade N'). If steps['medical-review'] holds a reviewer comment, revise the narrative to address it.",
+        "outputSchema": {
+          "type": "object",
+          "required": [
+            "narrative",
+            "eventsRequiringAttention"
+          ],
+          "properties": {
+            "narrative": {
+              "type": "string",
+              "description": "The safety narrative"
+            },
+            "eventsRequiringAttention": {
+              "type": "array",
+              "description": "One line per event of Grade 3 or higher"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "medical-review",
+      "name": "Medical Review",
+      "type": "review",
+      "executor": "human",
+      "description": "A medical reviewer approves the narrative or sends it back.",
+      "verdicts": {
+        "approve": {
+          "target": "done",
+          "label": "Approve",
+          "intent": "success"
+        },
+        "revise": {
+          "target": "draft-narrative",
+          "label": "Send back",
+          "intent": "warning",
+          "requiresComment": true
+        },
+        "reject": {
+          "target": "rejected",
+          "label": "Reject",
+          "intent": "danger",
+          "requiresComment": true
+        }
+      }
+    },
+    {
+      "id": "done",
+      "name": "Done",
+      "type": "terminal",
+      "executor": "human"
+    },
+    {
+      "id": "rejected",
+      "name": "Rejected",
+      "type": "terminal",
+      "executor": "human"
+    }
+  ],
+  "transitions": [
+    {
+      "from": "summarize-events",
+      "to": "draft-narrative"
+    },
+    {
+      "from": "draft-narrative",
+      "to": "medical-review"
+    }
+  ]
+}
