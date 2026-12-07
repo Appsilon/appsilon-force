@@ -1,0 +1,29 @@
+[project]
+name = "appsilon-force"
+version = "0.1.0"
+description = "Human-in-the-lead AI workflows on your own machine: agent, script and human-review steps with an audit report."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+  "typer>=0.12",
+  "pydantic>=2.6",
+  "litellm>=1.50",
+  "textual>=0.80",
+  "jinja2>=3.1",
+  "markdown-it-py>=3.0",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.0",
+]
+
+[project.scripts]
+force = "force.cli:app"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/force"]
