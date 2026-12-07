@@ -8,6 +8,8 @@ from typing import Any
 from force.draft import KIND_LABELS, Draft, DraftReturn, DraftStep, inputs_from_text, routes_from_text, slugify, to_workflow
 from force.new import write_workflow
 
+SCREENSHOTS = Path(__file__).parent / "screenshots"
+
 HEADER = '''import csv
 import json
 import os
@@ -318,6 +320,8 @@ def gallery_markdown() -> str:
         values = " ".join(f'--set {name}="{value}"' for name, value in example.try_with.items())
         parts.append(f"### {draft.title}")
         parts.append(example.summary)
+        if (SCREENSHOTS / f"example-{example.slug}.svg").exists():
+            parts.append(f"![{draft.title} on the home screen](screenshots/example-{example.slug}.svg)")
         parts.append(f"```bash\nforce example {example.slug}\n```")
         parts.append(f"```bash\nforce run {example.slug}/workflow.wd.json {values}\n```")
         parts.append(f"**Or describe it to the AI:** {example.prompt}")

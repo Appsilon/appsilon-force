@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import re
 import webbrowser
 from html import escape
@@ -46,6 +47,7 @@ PAGE = """<!doctype html>
   table {{ border-collapse: collapse; width: 100%; font-size: 0.93rem; display: block; overflow-x: auto; }}
   th, td {{ text-align: left; vertical-align: top; padding: 0.45rem 0.8rem 0.45rem 0; border-bottom: 1px solid var(--rule); }}
   li {{ margin: 0.25rem 0; }}
+  main img {{ display: block; max-width: 100%; height: auto; margin: 1rem 0; border-radius: 8px; }}
   .hidden {{ display: none; }}
   @media (max-width: 760px) {{
     .shell {{ display: block; }}
@@ -86,6 +88,22 @@ def _slug(title: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
 
 
+IMAGE_TYPES = {".svg": "image/svg+xml", ".png": "image/png"}
+
+
+def _inline_images(page: str) -> str:
+    """Put each screenshot into the page itself, so the docs stay one file that works offline."""
+
+    def embed(match: re.Match[str]) -> str:
+        path = GUIDE.parent / "screenshots" / match.group(1)
+        if not path.exists() or path.suffix not in IMAGE_TYPES:
+            return match.group(0)
+        encoded = base64.b64encode(path.read_bytes()).decode("ascii")
+        return f'src="data:{IMAGE_TYPES[path.suffix]};base64,{encoded}"'
+
+    return re.sub(r'src="screenshots/([A-Za-z0-9._-]+)"', embed, page)
+
+
 def build_docs() -> str:
     """The guide as one self-contained web page, with a section list down the side."""
     renderer = MarkdownIt("commonmark", {"html": False}).enable("table")
@@ -97,7 +115,7 @@ def build_docs() -> str:
         slug = _slug(title)
         sections.append(f'<section id="{slug}"><h2>{escape(title)}</h2>{renderer.render(body)}</section>')
         links.append(f'<a href="#{slug}">{escape(title)}</a>')
-    return PAGE.format(version=escape(get_app_version()), links="\n  ".join(links), sections="\n".join(sections))
+    return PAGE.format(version=escape(get_app_version()), links="\n  ".join(links), sections=_inline_images("\n".join(sections)))
 
 
 def write_docs() -> Path:

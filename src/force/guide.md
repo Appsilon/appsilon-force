@@ -21,6 +21,8 @@ force
 - **Right:** "waiting for you", the runs that have stopped at a human step. Pick one to read the work and approve it, send it back or reject it. Runs that are still working or have finished are listed there too, dimmed.
 - **Bottom:** the shortcuts for the panel you are in. Press `?` for the full list.
 
+![The home screen, with a branching workflow open](screenshots/home.svg)
+
 Shortcuts follow the panel: with the workflow list in focus you get run, new, edit, duplicate, ask AI, inputs, title and delete workflow; with the steps in focus you get edit, add, duplicate, move and delete step; with a run in focus you get your decision keys. A key from another panel does nothing.
 
 You can start several runs and keep working while they wait. Changes to a saved workflow are saved as you make them. Tab, shift+Tab and the left and right arrows move between panels, and the panel you are in has a green border. Tab also moves between fields in a form. On the workflow list, `e` takes you into the steps to edit them, `c` duplicates the selected workflow as `<title> copy`, and `x` deletes it after asking you to confirm; past runs and their reports are kept. On the steps, `c` duplicates the selected step.
@@ -38,6 +40,8 @@ force run adverse-event-triage/workflow.wd.json --set listing="events.csv" --ope
 ```
 
 The example reads a small synthetic adverse event listing, summarises it by CTCAE grade, has an agent draft a safety narrative, and then stops for you to approve it, send it back with a comment, or reject it. If a decision needs a comment, Force puts you in the comment box and Enter sends it. Sending it back runs the agent step again.
+
+![A run waiting for review, with the work to check and the decision keys](screenshots/review.svg)
 
 ## First run and settings
 
@@ -82,12 +86,18 @@ With no key set, or with `--simulate`, the agent step uses the prepared output i
   report.html
 ```
 
+![The audit report a run leaves behind](screenshots/report.png)
+
 ## Making a workflow
 
 Press `ctrl+n` on the home screen, or run `force new`.
 
 - **Describe it:** if a model and key are set, it asks what you want in plain words. The AI draws the workflow, shows its steps, and writes a short summary under the title of what it made (or, after `g`, what it changed). The summary stays until you edit the workflow yourself. From there you can save it, press `g` to ask the AI to change it, or edit any step yourself.
 - **Build it by hand:** `force new --manual`, or choosing "build it by hand" at the prompt, starts empty. Add script, agent and review steps, then edit, reorder or delete them. Every action is one key; press `?` to see them.
+
+![Editing a step](screenshots/step-form.svg)
+
+![The shortcuts for the panel you are in](screenshots/shortcuts.svg)
 - **Start from a sentence:** `force new --prompt "..."` fills in the description for you.
 
 `ctrl+s` saves a new workflow into its own folder, with the workflow file and a prepared agent output, so it runs straight away even with no model key. Workflows made elsewhere, such as imported ones, show in the list and can be run but not edited there.

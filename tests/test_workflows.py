@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -927,3 +928,15 @@ def test_the_mediforce_cdisc_workflow_shape_runs_unchanged_with_a_skill_and_tool
     assert [action["tool"] for action in completed["data"]["actions"]] == ["run_command", "write_file", "write_file"]
     assert completed["data"]["skills"][0]["name"] == "cdisc-core" and completed["data"]["filesProduced"] == ["core-report.json"]
     assert any("with skill cdisc-core" in line for line in log)
+
+
+def test_docs_page_carries_its_screenshots_inside_it() -> None:
+    from force.docs import GUIDE, build_docs
+    from force.examples import EXAMPLES
+
+    page = build_docs()
+    named = set(re.findall(r"\]\(screenshots/([A-Za-z0-9._-]+)\)", GUIDE.read_text(encoding="utf-8")))
+    assert len(named) >= 4 and all((GUIDE.parent / "screenshots" / name).exists() for name in named)
+    assert all((GUIDE.parent / "screenshots" / f"example-{example.slug}.svg").exists() for example in EXAMPLES)
+    assert 'src="screenshots/' not in page
+    assert page.count('src="data:image/') == len(named) + len(EXAMPLES)

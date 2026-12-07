@@ -12,6 +12,16 @@ uv tool install --editable .
 force
 ```
 
+![The home screen, with a branching workflow open](src/force/screenshots/home.svg)
+
+A run stops at each human step and waits for your decision:
+
+![A run waiting for review](src/force/screenshots/review.svg)
+
+Every run ends with a self-contained audit report:
+
+![The audit report](src/force/screenshots/report.png)
+
 ## Docs
 
 ```bash
@@ -29,6 +39,8 @@ force example
 This lists the bundled example workflows. `force example <name>` copies one into your folder with sample data, ready to run without a model key. They are defined in [src/force/examples.py](src/force/examples.py), and the gallery in the docs is generated from the same definitions.
 
 ## Develop
+
+The screenshots in this README and in the docs are generated. After a change to the interface, regenerate them with `python scripts/screenshots.py`.
 
 ```bash
 uv run pytest -q
