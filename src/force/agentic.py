@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
-from force.config import get_config_dir
+from force.config import get_config_dir, load_config
 from force.definition import Step
 
 MAX_TURNS = 60
@@ -86,6 +86,16 @@ def workflow_env(declared: dict[str, str]) -> dict[str, str]:
     return resolved
 
 
+def stand_ins() -> dict[str, Path]:
+    """Paths a skill names that live somewhere else on this machine, from the settings file and FORCE_PATHS (/opt/tool=/real/place)."""
+    named = {str(key): str(value) for key, value in dict(load_config().get("paths", {})).items()}
+    for pair in os.environ.get("FORCE_PATHS", "").split(os.pathsep):
+        wanted, _, real = pair.partition("=")
+        if wanted != "" and real != "":
+            named[wanted] = real
+    return {wanted: Path(real).expanduser() for wanted, real in named.items()}
+
+
 @dataclass
 class Sandbox:
     """Where an agent step's commands run: a work folder inside the run, on this machine."""
@@ -101,6 +111,7 @@ class Sandbox:
 
     def paths_note(self) -> str:
         data = "".join(f" Where instructions say /data/{number}, use {folder}." for number, folder in enumerate(self.uploads))
+        data += "".join(f" Where instructions say {wanted}, use {real}." for wanted, real in stand_ins().items())
         return (
             f"You are on the person's own machine, not in a container. Where instructions say /output, use {self.step_dir}."
             f"{data} Commands start in {self.work}. If instructions name a program or path that does not exist here, "
@@ -118,8 +129,10 @@ class Sandbox:
     def run(self, command: str, timeout: int) -> tuple[int, str]:
         environment = {name: value for name, value in os.environ.items() if name not in MODEL_SETTINGS}
         environment.update({**self.env, "FORCE_OUTPUT_DIR": str(self.step_dir)})
+        own_tools = [str(real / ".venv" / "bin") for real in stand_ins().values() if (real / ".venv" / "bin").is_dir()]
+        environment["PATH"] = os.pathsep.join([*own_tools, environment.get("PATH", "")])
         try:
-            done = subprocess.run(["bash", "-lc", command], capture_output=True, text=True, timeout=timeout, cwd=self.work, env=environment)
+            done = subprocess.run(["bash", "-c", command], capture_output=True, text=True, timeout=timeout, cwd=self.work, env=environment)
         except subprocess.TimeoutExpired:
             return 124, f"The command did not finish within {timeout} seconds and was stopped."
         return done.returncode, (done.stdout + done.stderr)
@@ -247,7 +260,10 @@ def run_with_tools(
             except (ValueError, KeyError, OSError, subprocess.SubprocessError) as error:
                 told, record = f"That call failed: {error}", {"tool": call.function.name, "did": "call failed", "outcome": str(error)[:200], "seconds": 0}
             actions.append(record)
-            on_action(f"{record['did'][:160]}  ({record['outcome']})")
+            shown = record["did"].replace(str(step_dir), "<output>")
+            for number, folder in enumerate(uploads):
+                shown = shown.replace(str(folder), f"<uploads {number}>")
+            on_action(f"{' '.join(shown.split())[:160]}  ({record['outcome']})")
             messages.append({"role": "tool", "tool_call_id": call.id, "content": told})
     else:
         raise AgentStop(f"{step.id}: stopped after {MAX_TURNS} rounds without finishing")
