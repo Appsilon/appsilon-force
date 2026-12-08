@@ -104,6 +104,40 @@ def get_directory(settings: dict[str, Any]) -> Path:
     return Path(str(settings.get("directory") or DEFAULT_SETTINGS["directory"])).expanduser().resolve()
 
 
+def get_folders(config: dict[str, Any]) -> dict[str, Path]:
+    """Every folder Force keeps workflows in, by name: your Force folder first, then the others you have used with --dir."""
+    main = get_directory(get_settings(config))
+    others = {str(name): Path(str(place)).expanduser().resolve() for name, place in dict(config.get("folders", {})).items()}
+    return {main.name: main, **{name: place for name, place in others.items() if place != main}}
+
+
+def remember_folder(folder: Path) -> None:
+    """Add a folder to the map in the settings file, under its own name, so its workflows are listed from then on."""
+    config = load_config()
+    known = get_folders(config)
+    if folder in known.values():
+        return
+    name, number = folder.name or "folder", 2
+    while name in known:
+        name, number = f"{folder.name}-{number}", number + 1
+    save_config({**config, "folders": {**dict(config.get("folders", {})), name: str(folder)}})
+
+
+def forget_folder(name: str) -> bool:
+    config = load_config()
+    kept = {known: place for known, place in dict(config.get("folders", {})).items() if known != name}
+    if len(kept) == len(dict(config.get("folders", {}))):
+        return False
+    save_config({**config, "folders": kept})
+    return True
+
+
+def folder_of(path: Path, folders: dict[str, Path], fallback: Path) -> Path:
+    """The known folder a workflow sits in, so its runs are kept beside it."""
+    inside = [place for place in folders.values() if place in path.resolve().parents]
+    return max(inside, key=lambda place: len(place.parts)) if len(inside) > 0 else fallback
+
+
 def default_reviewer_name() -> str:
     try:
         git_name = subprocess.run(

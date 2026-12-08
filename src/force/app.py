@@ -17,7 +17,7 @@ from textual.screen import ModalScreen
 from textual.widget import Widget
 from textual.widgets import Input, Markdown, Static, TextArea
 
-from force.config import get_settings, load_config, reviewer_name
+from force.config import folder_of, get_settings, load_config, reviewer_name
 from force.definition import Step, find_problems, load_definition
 from force.designer import EXAMPLE_PREFIX, Flow, GeneratingScreen, InputsForm, PromptScreen, StepForm, TitleForm
 from force.draft import (
@@ -204,6 +204,7 @@ class HomeApp(ForceApp[None]):
     def __init__(
         self,
         root: Path | None = None,
+        folders: dict[str, Path] | None = None,
         generator: Generator | None = None,
         model_label: str = "",
         theme_name: str | None = None,
@@ -211,6 +212,9 @@ class HomeApp(ForceApp[None]):
         self.settings = get_settings(load_config())
         super().__init__(theme_name or str(self.settings["theme"]))
         self.root = (root or Path.cwd()).resolve()
+        self.folders = dict(folders or {})
+        if self.root not in self.folders.values():
+            self.folders[self.root.name] = self.root
         self.generator = generator
         self.model_label = model_label
         self.paths: list[Path] = []
@@ -258,13 +262,13 @@ class HomeApp(ForceApp[None]):
             yield Key("more shortcuts", "?", "app.shortcuts", id="more")
 
     async def on_mount(self) -> None:
-        self.paths = find_workflows(self.root)
+        self.paths = self._workflows()
         self._restore_runs()
         await self._list_workflows(self.paths[0] if len(self.paths) > 0 else None)
         self.query_one("#workflows").focus()
 
     def _restore_runs(self) -> None:
-        for run_dir in waiting_runs(self.root / ".force" / "runs"):
+        for run_dir in [waiting for place in self.folders.values() for waiting in waiting_runs(place / ".force" / "runs")]:
             try:
                 manifest = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
                 definition, step, payload = waiting_review(run_dir)
@@ -284,9 +288,21 @@ class HomeApp(ForceApp[None]):
             self.runs.append(run)
 
 
+    def _workflows(self) -> list[Path]:
+        """Workflows from every known folder: the one in use first, then the rest. A folder that has gone missing is skipped."""
+        places = [self.root, *[place for place in self.folders.values() if place != self.root]]
+        return [path for place in places if place.is_dir() for path in find_workflows(place)]
+
+    def _workflow_line(self, path: Path) -> Text:
+        line = Text(workflow_title(path))
+        if len(self.folders) > 1:
+            place = str(folder_of(path, self.folders, self.root)).replace(str(Path.home()), "~", 1)
+            line.append(f"\n{place}", style="dim")
+        return line
+
     async def _list_workflows(self, select: Path | None) -> None:
-        self.paths = find_workflows(self.root)
-        titles = [Text("+ new workflow", style="bold"), *[Text(workflow_title(path)) for path in self.paths]]
+        self.paths = self._workflows()
+        titles = [Text("+ new workflow", style="bold"), *[self._workflow_line(path) for path in self.paths]]
         self.query_one("#workflows", Picker).set_items(titles, index=self.paths.index(select) + 1 if select in self.paths else 0)
         await self._show(select if select in self.paths else None)
 
@@ -689,10 +705,11 @@ class HomeApp(ForceApp[None]):
         workflow = json.loads(path.read_text(encoding="utf-8"))
         workflow["title"] = f"{workflow_title(path)} copy"
         workflow["name"] = f"{workflow.get('name') or path.parent.name}-copy"
-        folder = self.root / workflow["name"]
+        home = folder_of(path, self.folders, self.root)
+        folder = home / workflow["name"]
         number = 2
         while folder.exists():
-            folder = self.root / f"{workflow['name']}-{number}"
+            folder = home / f"{workflow['name']}-{number}"
             number += 1
         folder.mkdir(parents=True)
         copy_path = folder / path.name
@@ -711,7 +728,7 @@ class HomeApp(ForceApp[None]):
             return
         folder = path.parent
         ours = {path.name, "simulated", f"{path.name}.bak"}
-        whole_folder = folder != self.root and all(entry.name in ours for entry in folder.iterdir())
+        whole_folder = folder not in self.folders.values() and all(entry.name in ours for entry in folder.iterdir())
         what = f"the folder {folder}" if whole_folder else f"the file {path}"
 
         async def confirmed(answer: str | None) -> None:
@@ -722,7 +739,7 @@ class HomeApp(ForceApp[None]):
             else:
                 path.unlink()
             self.notify(f"Deleted {workflow_title_cache}.")
-            await self._list_workflows(None if len(find_workflows(self.root)) == 0 else find_workflows(self.root)[0])
+            await self._list_workflows(next(iter(self._workflows()), None))
 
         workflow_title_cache = workflow_title(path)
         detail = f"This removes {what}. It cannot be undone. Past runs and their reports are kept."
@@ -909,7 +926,7 @@ class HomeApp(ForceApp[None]):
                 definition = WorkflowDefinition.model_validate(json.loads((run_dir / "workflow.wd.json").read_text(encoding="utf-8")))
             else:
                 run_dir = run_workflow(definition=definition, definition_hash=definition_hash, workflow_path=run.path,
-                                       runs_dir=self.root / ".force" / "runs", workflow_input=values, **shared)
+                                       runs_dir=folder_of(run.path, self.folders, self.root) / ".force" / "runs", workflow_input=values, **shared)
             if (run_dir / "state.json").exists():
                 self._tell(self._needs_review, run, run_dir)
                 return

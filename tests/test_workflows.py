@@ -1228,3 +1228,44 @@ def test_a_file_named_from_the_launch_folder_reaches_a_script_in_the_workflow_fo
 
     assert rows("numbers.csv") == 2
     assert rows("inside.csv") == 1
+
+
+def test_workflows_in_remembered_folders_are_listed_with_their_folder_and_keep_their_runs_there(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from typer.testing import CliRunner
+
+    from force import config
+    from force.cli import app as cli
+
+    for variable in ("FORCE_MODEL", "OPENROUTER_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY"):
+        monkeypatch.delenv(variable, raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("FORCE_CONFIG_DIR", str(tmp_path / "config"))
+    main, study = (tmp_path / "Force").resolve(), (tmp_path / "study").resolve()
+    write_workflow(main / "one", to_workflow(Draft(title="One", steps=[DraftStep(kind="script", name="A", script=_writes('{"ok": True}'))])))
+    write_workflow(study / "two", to_workflow(Draft(title="Two", steps=[DraftStep(kind="script", name="B", script=_writes('{"ok": True}'))])))
+
+    assert CliRunner().invoke(cli, ["--dir", str(study), "validate", str(study / "two" / "workflow.wd.json")]).exit_code == 0
+    folders = config.get_folders(config.load_config())
+    assert folders == {"Force": main, "study": study}
+    listed = " ".join(CliRunner().invoke(cli, ["folders"]).output.split())
+    assert "your Force folder" in listed and "study" in listed and "1 workflows" in listed
+
+    async def drive() -> list[str]:
+        app = HomeApp(root=main, folders=folders, theme_name="dark")
+        async with app.run_test(size=(130, 44)) as pilot:
+            await pilot.pause()
+            lines = [line.plain for line in app.query_one("#workflows").items]
+            await pilot.press("down", "down", "ctrl+r")
+            for _ in range(100):
+                await pilot.pause(0.05)
+                if app.mode == "finished":
+                    break
+            return lines
+
+    lines = asyncio.run(drive())
+    assert lines[1] == "One\n~/Force" and lines[2] == "Two\n~/study"
+    assert len(list((study / ".force" / "runs").iterdir())) == 1 and not (main / ".force").exists()
+
+    assert CliRunner().invoke(cli, ["folders", "forget", "study"]).exit_code == 0
+    assert config.get_folders(config.load_config()) == {"Force": main}
+    assert CliRunner().invoke(cli, ["folders", "forget", "study"]).exit_code == 1

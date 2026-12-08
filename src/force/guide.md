@@ -23,7 +23,11 @@ force
 
 ![The home screen, with a branching workflow open](screenshots/home.svg)
 
-Force keeps your workflows and their runs in one folder, `~/Force` unless you change it in `force settings`, so you see the same list wherever you open it. To work in another folder for one command, such as a project that carries its own workflows, add `--dir`: `force --dir .` uses the folder you are in, and `force --dir ~/study-12 example lab-value-check` copies an example there. Files you name when a run starts are still looked up from the folder you are in.
+Force keeps your workflows and their runs in one folder, `~/Force` unless you change it in `force settings`. To work in another folder, such as a project that carries its own workflows, add `--dir`: `force --dir .` uses the folder you are in, and `force --dir ~/study-12 example lab-value-check` copies an example there.
+
+Force remembers every folder you use this way, as a map of names to places under `folders` in its settings file. From then on the workflow list shows the workflows from all of them, each with its folder written underneath, and a workflow's runs are kept in the folder it lives in. New workflows go into your Force folder, or into the `--dir` folder when you gave one. `force folders` lists the map and how many workflows each place holds, and `force folders forget <name>` stops listing one without deleting anything. A folder that has been moved or deleted is skipped and shown as missing.
+
+Files you name when a run starts are still looked up from the folder you are in.
 
 Shortcuts follow the panel: with the workflow list in focus you get run, new, edit, duplicate, ask AI, inputs, title and delete workflow; with the steps in focus you get edit, add, duplicate, move and delete step; with a run in focus you get your decision keys. A key from another panel does nothing.
 
@@ -71,6 +75,7 @@ With no key set, or with `--simulate`, the agent step uses the prepared output i
 | `force reset` | Deletes your settings and past runs so Force starts fresh (`--keep-runs`, `--yes`) |
 | `force docs` | Opens this guide in your browser |
 | `force example [name]` | Lists the bundled examples, or copies one into your folder ready to run |
+| `force folders` | Lists the folders workflows are kept in; `force folders forget <name>` drops one from the list |
 | `force skills` | Lists the skills Force can find and whether their tools are installed (`--workflow <file>`) |
 | `force skills install [name]` | Downloads and installs the tools a skill needs, after asking (`--yes`) |
 | `force validate <file>` | Checks that a workflow file can run on Force |

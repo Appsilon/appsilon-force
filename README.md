@@ -47,6 +47,7 @@ Pick "Lab Value Check", press `ctrl+r`, type `labs.csv` and press `ctrl+s`. `for
 | `force run <file>` | Runs a workflow in the terminal |
 | `force example [name]` | Lists the examples, or copies one out |
 | `force import <file>` | Brings in a Mediforce workflow |
+| `force folders` | Lists the folders your workflows are in |
 | `force skills` | Lists skills and installs their tools |
 | `force settings` | Changes your name, theme, model and key |
 | `force docs` | Opens the full guide |

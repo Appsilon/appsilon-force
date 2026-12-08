@@ -17,7 +17,11 @@ from force.brand import GREEN, print_banner
 from force.config import (
     apply_credentials,
     default_reviewer_name,
+    folder_of,
+    forget_folder,
     get_directory,
+    get_folders,
+    remember_folder,
     get_app_version,
     get_config_path,
     get_credentials_path,
@@ -60,6 +64,8 @@ def _startup(
     directory: Optional[Path] = typer.Option(None, "--dir", help="Use this folder for workflows and runs this time, in place of your Force folder"),
 ) -> None:
     context.obj = directory
+    if directory is not None:
+        remember_folder(directory.expanduser().resolve())
     apply_credentials()
     if context.invoked_subcommand is None and not _is_interactive():
         typer.echo(context.get_help())
@@ -86,7 +92,9 @@ def _first_run(config: dict[str, Any]) -> None:
 def _folder(context: typer.Context) -> Path:
     """The folder in use: the one given with --dir, or the Force folder from your settings."""
     chosen = context.find_root().obj
-    return Path(chosen).expanduser().resolve() if chosen is not None else get_directory(get_settings(load_config()))
+    if chosen is None:
+        return get_directory(get_settings(load_config()))
+    return Path(chosen).expanduser().resolve()
 
 
 def _open_home(root: Path) -> None:
@@ -96,7 +104,7 @@ def _open_home(root: Path) -> None:
     root.mkdir(parents=True, exist_ok=True)
     model = generation_model(get_settings(load_config()))
     generator = None if model is None else (lambda request, previous: generate_draft(request, previous, model))
-    HomeApp(root=root, generator=generator, model_label=model or "").run()
+    HomeApp(root=root, folders=get_folders(load_config()), generator=generator, model_label=model or "").run()
 
 
 def _load_or_exit(file: Path) -> tuple[WorkflowDefinition, str]:
@@ -184,6 +192,31 @@ def example(
     console.print(f"Wrote {chosen.draft.title} to {target}.")
     console.print(f"Run it with: force run {workflow_path} {values}")
     console.print("Or run 'force' to see it on the home screen.")
+
+
+folders_app = typer.Typer(help="See the folders Force keeps workflows in, and forget one.", invoke_without_command=True)
+app.add_typer(folders_app, name="folders")
+
+
+@folders_app.callback()
+def folders(context: typer.Context) -> None:
+    """List the folders Force lists workflows from. Use --dir with any command to add one."""
+    if context.invoked_subcommand is not None:
+        return
+    from force.app import find_workflows
+
+    for position, (name, place) in enumerate(get_folders(load_config()).items()):
+        state = f"{len(find_workflows(place))} workflows" if place.is_dir() else "missing"
+        console.print(f"[bold]{name}[/bold]  {place}  [dim]{state}{', your Force folder' if position == 0 else ''}[/dim]")
+
+
+@folders_app.command("forget")
+def folders_forget(name: str = typer.Argument(..., help="The folder's name, as 'force folders' shows it")) -> None:
+    """Stop listing a folder's workflows. The folder and everything in it are left alone."""
+    if forget_folder(name) is False:
+        console.print(f"No remembered folder called '{name}'. Your Force folder is changed in 'force settings'.")
+        raise typer.Exit(1)
+    console.print(f"Forgot {name}. Nothing was deleted.")
 
 
 skills_app = typer.Typer(help="See the skills Force can find, and install the tools they need.", invoke_without_command=True)
@@ -422,7 +455,7 @@ def run(
     open_report: Optional[bool] = typer.Option(None, "--open/--no-open", help="Open the audit report when done"),
 ) -> None:
     """Run a workflow, stopping at each human review, and write the audit report."""
-    runs_dir = runs_dir or _folder(context) / ".force" / "runs"
+    runs_dir = runs_dir or folder_of(file, get_folders(load_config()), _folder(context)) / ".force" / "runs"
     definition, definition_hash = _load_or_exit(file)
     current = get_settings(load_config())
     print_banner(console, get_app_version())
