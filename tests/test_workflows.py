@@ -169,6 +169,21 @@ def test_preferences_screen_saves_what_was_chosen(monkeypatch: pytest.MonkeyPatc
     assert outcome["settings"] == {"reviewer_name": "Grace", "theme": "light", "model": "openrouter/beta", "open_report": True}
     assert outcome["api_key"] is None
 
+    async def narrow(typed: str) -> tuple[list[str], str]:
+        app = preferences.PreferencesApp(starting)
+        async with app.run_test(size=(100, 44)) as pilot:
+            await pilot.pause()
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            app.screen.query_one("#model-filter").value = typed
+            await pilot.pause()
+            await pilot.press("ctrl+s")
+            await pilot.pause()
+        return typed, app.return_value["settings"]["model"]
+
+    assert asyncio.run(narrow("ALP"))[1] == "openrouter/alpha"
+    assert asyncio.run(narrow("vendor/new-model"))[1] == "openrouter/vendor/new-model"
+
 
 def test_preferences_screen_cancel_saves_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(preferences, "list_models", lambda provider_key, typed_key="": [])

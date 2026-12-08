@@ -9,7 +9,7 @@ from textual.containers import Horizontal, VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets import Input, Select, Static, Switch
 
-from force.models import PROVIDERS, Provider, list_models
+from force.models import PROVIDERS, Provider, full_model_name, list_models
 from force.themes import THEMES
 from force.ui import Key, ScreenApp, brand
 
@@ -35,6 +35,7 @@ class PreferencesScreen(ModalScreen[dict[str, Any] | None]):
         super().__init__()
         self.settings = dict(settings)
         self.loading_for: str | None = None
+        self.models: list[str] = []
 
     def on_mount(self) -> None:
         self._show_provider(_provider_of(str(self.settings.get("model", ""))))
@@ -58,6 +59,7 @@ class PreferencesScreen(ModalScreen[dict[str, Any] | None]):
             yield Static("model provider for agent steps", classes="field")
             yield Select(provider_options, value=_provider_of(current_model), allow_blank=False, id="provider")
             yield Static("model", classes="field", id="model-label")
+            yield Input(placeholder="type to narrow the list, such as claude, or type a model's full name", id="model-filter")
             yield Select([], prompt="Choose a provider first", id="model")
             yield Static("", classes="quiet", id="key-status")
             yield Input(placeholder="paste an API key (hidden), then press enter to list its models", password=True, id="api-key")
@@ -82,6 +84,7 @@ class PreferencesScreen(ModalScreen[dict[str, Any] | None]):
         uses_provider = provider is not None
         self.query_one("#model-label", Static).display = uses_provider
         model_select.display = uses_provider
+        self.query_one("#model-filter").display = uses_provider
         key_status.display = uses_provider
         key_input.display = uses_provider and provider.env_var is not None and not provider.has_key()
         if provider is None:
@@ -109,12 +112,26 @@ class PreferencesScreen(ModalScreen[dict[str, Any] | None]):
     def _fill_models(self, provider_key: str, models: list[str]) -> None:
         if self.loading_for != provider_key:
             return
-        model_select = self.query_one("#model", Select)
         current_model = str(self.settings.get("model", ""))
         if current_model.startswith(f"{provider_key}/") and current_model not in models:
             models = [current_model, *models]
+        self.models = models
+        self._show_models()
+
+    def on_input_changed(self, event: Input.Changed) -> None:
+        if event.input.id == "model-filter":
+            self._show_models()
+
+    def _show_models(self) -> None:
+        """List the models that contain what was typed. When none do, offer the typed name itself, for a model the list lacks."""
+        typed = self.query_one("#model-filter", Input).value.strip()
+        models = [model for model in self.models if typed.lower() in model.lower()]
+        if len(models) == 0 and typed != "" and self.loading_for is not None:
+            models = [full_model_name(self.loading_for, typed)]
+        model_select = self.query_one("#model", Select)
+        current_model = str(self.settings.get("model", ""))
         model_select.set_options([(model, model) for model in models])
-        model_select.prompt = "Choose a model" if len(models) > 0 else "No models listed"
+        model_select.prompt = "Choose a model" if len(models) > 0 else "No models listed: type a model's name above"
         if current_model in models:
             model_select.value = current_model
         elif len(models) > 0:

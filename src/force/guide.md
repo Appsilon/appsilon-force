@@ -53,7 +53,7 @@ Force never opens the preferences screen when it is not attached to a terminal, 
 
 ## Models
 
-The agent step calls a model from OpenRouter, OpenAI, Anthropic, Google Gemini or a local Ollama, named as `provider/model`. Pick a provider and model in `force settings`; if that provider has no key yet, type one there (hidden as you type) and press Enter to list its models. The key is saved to `~/.config/force/credentials.json`, readable only by you. A key already set in your shell, such as `OPENROUTER_API_KEY`, is used first. Setting `FORCE_MODEL` overrides the model for one run.
+The agent step calls a model from OpenRouter, OpenAI, Anthropic, Google Gemini or a local Ollama, named as `provider/model`. Pick a provider and model in `force settings`; if that provider has no key yet, type one there (hidden as you type) and press Enter to list its models. Type in the box above the model list to narrow it, for example `claude`; if nothing matches, the name you typed is offered as the model, for one the list does not have. The key is saved to `~/.config/force/credentials.json`, readable only by you. A key already set in your shell, such as `OPENROUTER_API_KEY`, is used first. Setting `FORCE_MODEL` overrides the model for one run.
 
 Saved keys are passed to agent steps only. Script steps never see them.
 
