@@ -72,6 +72,7 @@ class Draft(BaseModel):
     title: str = ""
     description: str = ""
     summary: str = ""
+    example: str = ""
     inputs: list[DraftInput] = Field(default_factory=list)
     steps: list[DraftStep] = Field(default_factory=list)
 

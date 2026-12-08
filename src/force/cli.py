@@ -177,6 +177,75 @@ def example(
     console.print("Or run 'force' here to see it on the home screen.")
 
 
+skills_app = typer.Typer(help="See the skills Force can find, and install the tools they need.", invoke_without_command=True)
+app.add_typer(skills_app, name="skills")
+
+
+def _found_skills(workflow: Optional[Path]) -> dict[str, Any]:
+    from force.agentic import find_skills
+
+    return find_skills(workflow.resolve().parent if workflow is not None else Path.cwd())
+
+
+@skills_app.callback()
+def skills(
+    context: typer.Context,
+    workflow: Optional[Path] = typer.Option(None, "--workflow", help="Also look beside this workflow file"),
+) -> None:
+    """List the skills Force can find and whether each one's tools are installed."""
+    context.obj = workflow
+    if context.invoked_subcommand is not None:
+        return
+    found = _found_skills(workflow)
+    if len(found) == 0:
+        console.print("No skills found. Put one at skills/<name>/SKILL.md beside your workflow or in this folder.")
+        return
+    for skill in found.values():
+        environment = skill.environment
+        state = "needs no tools" if environment is None else "tools installed" if environment.ready else "tools not installed"
+        console.print(f"[bold]{skill.name}[/bold]  [dim]{state}[/dim]")
+        console.print(Text(f"  {skill.description}", style="dim"))
+
+
+@skills_app.command("install")
+def skills_install(
+    context: typer.Context,
+    name: Optional[str] = typer.Argument(None, help="Which skill; leave out for every skill that needs tools"),
+    assume_yes: bool = typer.Option(False, "--yes", "-y", help="Do not ask before downloading and installing"),
+) -> None:
+    """Download and install the tools a skill needs, into a folder of their own."""
+    from force.environments import SkillSetupError, install
+
+    found = _found_skills(context.obj)
+    if name is not None and name not in found:
+        console.print(f"No skill called '{name}'. Run 'force skills' to list them.")
+        raise typer.Exit(1)
+    try:
+        wanted = [skill.environment for skill in found.values() if (name is None or skill.name == name) and skill.environment is not None]
+    except Exception as error:
+        console.print(str(error))
+        raise typer.Exit(1)
+    pending = [environment for environment in wanted if environment.ready is False]
+    if len(pending) == 0:
+        console.print("Nothing to install." if len(wanted) == 0 else "Already installed.")
+        return
+    for environment in pending:
+        console.print(f"[bold]{environment.skill}[/bold] will:")
+        for line in environment.plan():
+            console.print(Text(f"  - {line}"))
+        console.print(Text(f"  into {environment.path}", style="dim"))
+    console.print("This downloads and runs code from the sources above. Only continue if you trust them.")
+    if assume_yes is False and typer.confirm("Install?", default=False) is False:
+        raise typer.Exit(1)
+    for environment in pending:
+        try:
+            install(environment, lambda text: console.print(Text(f"  {text}…", style="dim")))
+        except SkillSetupError as error:
+            console.print(f"[red]{environment.skill} failed:[/red] {error}")
+            raise typer.Exit(1)
+        console.print(f"[{GREEN}]{environment.skill} is ready.[/{GREEN}]")
+
+
 @app.command()
 def reset(
     runs_dir: Path = typer.Option(Path(".force/runs"), "--runs-dir", help="The run folders to delete"),

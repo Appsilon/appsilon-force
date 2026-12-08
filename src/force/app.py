@@ -20,7 +20,7 @@ from textual.widgets import Input, Markdown, Static, TextArea
 
 from force.config import get_settings, load_config, reviewer_name
 from force.definition import Step, find_problems, load_definition
-from force.designer import Flow, GeneratingScreen, InputsForm, PromptScreen, StepForm, TitleForm
+from force.designer import EXAMPLE_PREFIX, Flow, GeneratingScreen, InputsForm, PromptScreen, StepForm, TitleForm
 from force.draft import (
     STARTER_SCRIPT,
     Draft,
@@ -32,7 +32,10 @@ from force.draft import (
     rename_step,
     to_workflow,
 )
+from force.agentic import AgentStop, find_skills, skills_for, uses_tools
 from force.audit import read_events
+from force.examples import find_example, write_example
+from force.skills_ui import SkillsScreen
 from force.definition import WorkflowDefinition
 from force.engine import resume_workflow, run_workflow, waiting_runs
 from force.executors import Paused
@@ -45,7 +48,7 @@ from force.themes import THEMES
 from force.ui import ForceApp, Key, Picker, brand
 
 Generator = Callable[[str, Draft | None], Draft]
-WORKFLOW_KEYS = {"e": "edit_workflow", "c": "duplicate_workflow", "g": "ask_ai", "i": "inputs", "t": "title", "x": "delete_workflow"}
+WORKFLOW_KEYS = {"e": "edit_workflow", "c": "duplicate_workflow", "k": "skills", "g": "ask_ai", "i": "inputs", "t": "title", "x": "delete_workflow"}
 STEP_KEYS = {
     "s": "add('script')", "a": "add('agent')", "r": "add('review')",
     "e": "edit", "c": "duplicate", "u": "move(-1)", "m": "move(1)", "d": "delete",
@@ -58,6 +61,7 @@ SHORTCUTS = [
     ("workflows", {"edit", "readonly"}, "edit", "e", "edit_workflow", True),
     ("workflows", {"edit", "readonly"}, "duplicate", "c", "duplicate_workflow", True),
     ("workflows", {"edit"}, "ask ai", "g", "ask_ai", True),
+    ("workflows", {"edit", "readonly"}, "skills", "k", "skills", False),
     ("workflows", {"edit"}, "inputs", "i", "inputs", False),
     ("workflows", {"edit"}, "title", "t", "title", False),
     ("workflows", {"edit"}, "save", "ctrl+s", "save", False),
@@ -595,7 +599,7 @@ class HomeApp(ForceApp[None]):
                 draft.steps.insert(position, result)
                 await self._changed(position)
 
-        self.push_screen(StepForm(new_step, [step.name for step in draft.steps[:position]]), placed)
+        self.push_screen(StepForm(new_step, [step.name for step in draft.steps[:position]], self._skill_names()), placed)
 
     def action_edit(self) -> None:
         selected = self._selected()
@@ -609,7 +613,7 @@ class HomeApp(ForceApp[None]):
                 draft.steps[selected] = result
                 await self._changed(selected)
 
-        self.push_screen(StepForm(draft.steps[selected], [step.name for step in draft.steps[:selected]]), changed)
+        self.push_screen(StepForm(draft.steps[selected], [step.name for step in draft.steps[:selected]], self._skill_names()), changed)
 
     def action_inputs(self) -> None:
         if self.mode != "edit" or self.draft is None:
@@ -769,8 +773,33 @@ class HomeApp(ForceApp[None]):
         starting_text = (self.initial_prompt if first_time is True else "") if text is None else text
         self.push_screen(PromptScreen(first_time, starting_text), self._on_prompt)
 
-    def _on_prompt(self, request: str | None) -> None:
+    def _skills_dir(self) -> Path:
+        return self.path.parent if self.path is not None else self.root
+
+    def _skill_names(self) -> list[str]:
+        return list(find_skills(self._skills_dir()))
+
+    def action_skills(self) -> None:
+        if self._typing():
+            return
+        self.push_screen(SkillsScreen(self._skills_dir()))
+
+    async def _load_example(self, slug: str) -> None:
+        example = find_example(slug)
+        if example is None:
+            return
+        path = write_example(example, self._new_folder(example.slug))
+        if self.new_draft.example == slug:
+            self.new_draft = Draft()
+        await self._list_workflows(path)
+        self.query_one("#workflows").focus()
+        self.notify(f"Loaded {example.draft.title} with its sample data. Press ctrl+r to run it.", timeout=8)
+
+    async def _on_prompt(self, request: str | None) -> None:
         if request is None:
+            return
+        if request.startswith(EXAMPLE_PREFIX):
+            await self._load_example(request[len(EXAMPLE_PREFIX):])
             return
         self.last_request = request
         self.generation_number += 1
@@ -800,6 +829,9 @@ class HomeApp(ForceApp[None]):
         if isinstance(self.screen, GeneratingScreen):
             self.generation_number -= 1
             self.screen.dismiss("done")
+        if generated.example != "" and self.path is None:
+            await self._load_example(generated.example)
+            return
         self.draft = generated
         if self.path is None:
             self.new_draft = generated
@@ -824,6 +856,8 @@ class HomeApp(ForceApp[None]):
             self.notify("\n".join(problems), severity="error", timeout=8)
             return
         title = definition.title or definition.name
+        if await self._tools_ready(definition, path) is False:
+            return
 
         async def start(answers: dict[str, Any] | None) -> None:
             if answers is None:
@@ -840,6 +874,20 @@ class HomeApp(ForceApp[None]):
             self.push_screen(InputsScreen(title, definition.triggerInput, {}), start)
         else:
             await start({})
+
+    async def _tools_ready(self, definition: Any, path: Path) -> bool:
+        """True when the run can start. When a skill's tools are missing, show the skills so the person can read and install them."""
+        try:
+            needed = [skill for step in definition.steps if step.executor == "agent" and uses_tools(step) for skill in skills_for(step, path.parent)]
+        except AgentStop as stop:
+            self.notify(str(stop), severity="error", timeout=10)
+            return False
+        missing = sorted({skill.name for skill in needed if skill.environment is not None and skill.environment.ready is False})
+        if len(missing) == 0:
+            return True
+        self.notify(f"Install the tools for {', '.join(missing)} first: pick the skill and press i. Then run again.", severity="warning", timeout=10)
+        self.push_screen(SkillsScreen(path.parent))
+        return False
 
     @work(thread=True)
     def _execute(self, run: Run, definition: Any, definition_hash: str, values: dict[str, Any], resume_from: Path | None = None) -> None:

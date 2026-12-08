@@ -14,6 +14,7 @@ from typing import Any, Callable
 
 from force.config import get_config_dir, load_config
 from force.definition import Step
+from force.environments import Environment, SkillSetupError, read_environment
 
 MAX_TURNS = 60
 MAX_TOOL_OUTPUT = 8000
@@ -32,28 +33,63 @@ class Skill:
     description: str
     body: str
     path: Path
+    origin: str = ""
+    beside_workflow: bool = False
 
     @property
     def sha256(self) -> str:
         return hashlib.sha256(self.path.read_bytes()).hexdigest()
 
+    @property
+    def environment(self) -> Environment | None:
+        try:
+            return read_environment(self.name, self.path.parent)
+        except SkillSetupError as error:
+            raise AgentStop(str(error)) from error
+
+
+def skill_places(workflow_dir: Path) -> list[tuple[Path, str]]:
+    """Where Force looks for skills, nearest first, with a word for where each one came from.
+
+    The last few are the folders other AI tools keep their skills in. Force only reads them.
+    """
+    here, home = Path.cwd(), Path.home()
+    return [
+        (workflow_dir / "skills", "this workflow"),
+        (workflow_dir.parent / "skills", "this workflow"),
+        (here / "skills", "this folder"),
+        (here / ".claude" / "skills", "this folder, Claude Code"),
+        (here / ".agents" / "skills", "this folder, shared"),
+        (get_config_dir() / "skills", "Force"),
+        (home / ".claude" / "skills", "Claude Code"),
+        (home / ".agents" / "skills", "shared with other tools"),
+        (home / ".codex" / "skills", "Codex"),
+    ]
+
 
 def skill_folders(workflow_dir: Path) -> list[Path]:
-    return [workflow_dir / "skills", workflow_dir.parent / "skills", Path.cwd() / "skills", get_config_dir() / "skills"]
+    return [folder for folder, _ in skill_places(workflow_dir)]
+
+
+def _front_matter(text: str) -> tuple[dict[str, str], str]:
+    parts = text.split("---", 2) if text.startswith("---") else []
+    if len(parts) < 3:
+        return {}, text
+    meta = dict(line.split(":", 1) for line in parts[1].splitlines() if ":" in line and not line.startswith((" ", "\t", "#")))
+    return {key.strip(): value.strip().strip("\"'") for key, value in meta.items()}, parts[2]
 
 
 def find_skills(workflow_dir: Path) -> dict[str, Skill]:
-    """Skills Force can see: a folder per skill holding SKILL.md, beside the workflow, in this folder, or in Force's settings folder."""
+    """Skills Force can see: a folder per skill holding SKILL.md. A nearer one wins over a farther one of the same name."""
     found: dict[str, Skill] = {}
-    for folder in skill_folders(workflow_dir):
+    for position, (folder, origin) in enumerate(skill_places(workflow_dir)):
         for path in sorted(folder.glob("*/SKILL.md")):
-            text = path.read_text(encoding="utf-8")
-            front, body = "", text
-            if text.startswith("---"):
-                _, front, body = text.split("---", 2)
-            meta = dict(line.split(":", 1) for line in front.splitlines() if ":" in line)
-            name = meta.get("name", path.parent.name).strip()
-            found.setdefault(name, Skill(name, meta.get("description", "").strip(), body.strip(), path))
+            try:
+                meta, body = _front_matter(path.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError):
+                continue
+            name = meta.get("name") or path.parent.name
+            found.setdefault(name, Skill(name, meta.get("description", ""), body.strip(), path, origin, position < 2))
     return found
 
 
@@ -66,7 +102,7 @@ def skills_for(step: Step, workflow_dir: Path) -> list[Skill]:
         raise AgentStop(f"{step.id}: skill '{missing[0]}' was not found. Force looks for <name>/SKILL.md in: {looked}")
     if len(wanted) > 0:
         return [found[name] for name in wanted]
-    return list(found.values()) if step.agentId is not None else []
+    return [skill for skill in found.values() if skill.beside_workflow] if step.agentId is not None else []
 
 
 def uses_tools(step: Step) -> bool:
@@ -103,15 +139,28 @@ class Sandbox:
     step_dir: Path
     uploads: list[Path]
     env: dict[str, str]
+    environments: list[Environment] = field(default_factory=list)
     work: Path = field(init=False)
+    places: dict[str, Path] = field(init=False)
+    programs: list[Path] = field(init=False)
 
     def __post_init__(self) -> None:
         self.work = self.step_dir / "work"
         self.work.mkdir(exist_ok=True)
+        self.places = stand_ins()
+        self.programs = [environment.programs for environment in self.environments]
+        for environment in self.environments:
+            if environment.stands_in_for != "":
+                self.places.setdefault(environment.stands_in_for, environment.path)
+        self.programs += [real / ".venv" / "bin" for real in self.places.values() if (real / ".venv" / "bin").is_dir()]
 
     def paths_note(self) -> str:
         data = "".join(f" Where instructions say /data/{number}, use {folder}." for number, folder in enumerate(self.uploads))
-        data += "".join(f" Where instructions say {wanted}, use {real}." for wanted, real in stand_ins().items())
+        data += "".join(f" Where instructions say {wanted}, use {real}." for wanted, real in self.places.items())
+        data += "".join(
+            f" The tools for the {environment.skill} skill are installed in {environment.path}, and its python is the one your commands get."
+            for environment in self.environments if environment.stands_in_for == ""
+        )
         return (
             f"You are on the person's own machine, not in a container. Where instructions say /output, use {self.step_dir}."
             f"{data} Commands start in {self.work}. If instructions name a program or path that does not exist here, "
@@ -129,8 +178,7 @@ class Sandbox:
     def run(self, command: str, timeout: int) -> tuple[int, str]:
         environment = {name: value for name, value in os.environ.items() if name not in MODEL_SETTINGS}
         environment.update({**self.env, "FORCE_OUTPUT_DIR": str(self.step_dir)})
-        own_tools = [str(real / ".venv" / "bin") for real in stand_ins().values() if (real / ".venv" / "bin").is_dir()]
-        environment["PATH"] = os.pathsep.join([*own_tools, environment.get("PATH", "")])
+        environment["PATH"] = os.pathsep.join([*[str(folder) for folder in self.programs], environment.get("PATH", "")])
         try:
             done = subprocess.run(["bash", "-c", command], capture_output=True, text=True, timeout=timeout, cwd=self.work, env=environment)
         except subprocess.TimeoutExpired:
@@ -221,7 +269,13 @@ def run_with_tools(
     agent = step.agent
     assert agent is not None
     uploads = [Path(output["uploadFolder"]) for output in inputs.get("steps", {}).values() if isinstance(output, dict) and "uploadFolder" in output]
-    sandbox = Sandbox(step_dir, uploads, env)
+    environments = [skill.environment for skill in skills if skill.environment is not None]
+    for environment in environments:
+        if environment.ready is False:
+            raise AgentStop(
+                f"{step.id}: the {environment.skill} skill needs its tools installed first. Run: force skills install {environment.skill}"
+            )
+    sandbox = Sandbox(step_dir, uploads, env, environments)
     on_action("working on this machine" + (f", with skill{'s' if len(skills) != 1 else ''} {', '.join(skill.name for skill in skills)}" if skills else ""))
     system = (
         "You carry out one step of a workflow by using the tools you are given. A person reviews your work afterwards, "
@@ -281,7 +335,10 @@ def run_with_tools(
     produced = sorted(path.name for path in step_dir.iterdir() if path.is_file() and path.name not in {"input.json", "result.json"})
     details = {
         "ranOn": "this machine",
-        "skills": [{"name": skill.name, "sha256": skill.sha256} for skill in skills],
+        "skills": [
+            {"name": skill.name, "sha256": skill.sha256, **({"environment": skill.environment.record()} if skill.environment else {})}
+            for skill in skills
+        ],
         "actions": actions,
         "filesProduced": produced,
         "summary": final[:2000],

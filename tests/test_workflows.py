@@ -940,3 +940,142 @@ def test_docs_page_carries_its_screenshots_inside_it() -> None:
     assert all((GUIDE.parent / "screenshots" / f"example-{example.slug}.svg").exists() for example in EXAMPLES)
     assert 'src="screenshots/' not in page
     assert page.count('src="data:image/') == len(named) + len(EXAMPLES)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="agent commands are run with bash")
+def test_a_skill_with_a_force_toml_gets_its_own_environment_and_the_agent_uses_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import subprocess
+
+    import litellm
+
+    from force.agentic import find_skills
+    from force.audit import read_events
+    from force.definition import load_definition
+    from force.engine import run_workflow
+    from force.environments import install
+
+    monkeypatch.setenv("FORCE_CONFIG_DIR", str(tmp_path / "config"))
+    monkeypatch.setenv("FORCE_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    monkeypatch.delenv("FORCE_MODEL", raising=False)
+    monkeypatch.delenv("FORCE_PATHS", raising=False)
+
+    tool = tmp_path / "tool"
+    tool.mkdir()
+    (tool / "check.py").write_text("import sys\nprint('checked by', sys.prefix)\n", encoding="utf-8")
+    (tool / "requirements.txt").write_text("", encoding="utf-8")
+    for command in (["init", "-q", "-b", "main"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "tool"]):
+        subprocess.run(["git", *command], cwd=tool, check=True)
+
+    skill_dir = tmp_path / "flow" / "skills" / "checker"
+    skill_dir.mkdir(parents=True)
+    (skill_dir / "SKILL.md").write_text("---\nname: checker\ndescription: Runs the checker.\n---\nRun python /opt/checker/check.py\n", encoding="utf-8")
+    version = f"{sys.version_info.major}.{sys.version_info.minor}"
+    (skill_dir / "force.toml").write_text(
+        f'python = "{version}"\nrequirements = "requirements.txt"\nstands_in_for = "/opt/checker"\n\n[source]\ngit = "{tool.as_posix()}"\nref = "main"\n',
+        encoding="utf-8",
+    )
+    workflow = {
+        "name": "checked", "title": "Checked",
+        "steps": [
+            {"id": "check", "name": "Check", "type": "creation", "executor": "agent", "agent": {"prompt": "Run the checker.", "skills": ["checker"]}},
+            {"id": "done", "name": "Done", "type": "terminal", "executor": "human"},
+        ],
+        "transitions": [{"from": "check", "to": "done"}],
+    }
+    path = tmp_path / "flow" / "workflow.wd.json"
+    path.write_text(json.dumps(workflow), encoding="utf-8")
+    definition, definition_hash = load_definition(path)
+
+    def run(turns: list[Any], seen: list[dict[str, Any]], log: list[str]) -> Path:
+        monkeypatch.setattr(litellm, "completion", _scripted_model(turns, seen))
+        return run_workflow(definition, definition_hash, path, tmp_path / "runs", {}, False, True, "tester", "dark", "openrouter/test-model",
+                            lambda kind, step, payload: log.append(str(payload.get("text") or payload.get("error") or kind)))
+
+    not_installed: list[str] = []
+    run([], [], not_installed)
+    assert any("force skills install checker" in line for line in not_installed)
+
+    environment = find_skills(path.parent)["checker"].environment
+    assert environment is not None and environment.ready is False and len(environment.plan()) == 3
+    said: list[str] = []
+    installed_at = install(environment, said.append)
+    assert environment.ready is True and (installed_at / "check.py").exists() and not (installed_at / ".git").exists()
+    assert install(environment, said.append) == installed_at and len(said) == 3
+
+    seen: list[dict[str, Any]] = []
+    turns = [
+        [("run_command", {"command": f"python {installed_at}/check.py > out.txt; cat out.txt"})],
+        [("write_file", {"path": "/output/result.json", "content": json.dumps({"ok": True})})],
+    ]
+    run_dir = run(turns, seen, [])
+    system = seen[0]["messages"][0]["content"]
+    assert f"Where instructions say /opt/checker, use {installed_at}" in system
+    told = next(message["content"] for message in seen[0]["messages"] if message.get("role") == "tool")
+    assert f"checked by {installed_at / '.venv'}" in told
+    completed = [event for event in read_events(run_dir / "audit.jsonl") if event["type"] == "step.completed"][0]
+    assert completed["data"]["skills"][0]["environment"]["sha256"] == environment.sha256
+
+
+def test_skills_from_other_tools_are_found_but_only_used_when_a_step_names_them(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from force.agentic import find_skills, skills_for
+    from force.ai import system_prompt
+    from force.definition import Step
+
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setenv("FORCE_CONFIG_DIR", str(tmp_path / "config"))
+    monkeypatch.chdir(tmp_path)
+    for folder, name in ((home / ".claude" / "skills", "from-claude"), (home / ".agents" / "skills", "shared-one"), (tmp_path / "flow" / "skills", "beside")):
+        (folder / name).mkdir(parents=True)
+        (folder / name / "SKILL.md").write_text(f"---\nname: {name}\ndescription: Does {name} things.\n---\nBody of {name}.\n", encoding="utf-8")
+    (home / ".claude" / "skills" / "broken").mkdir()
+    (home / ".claude" / "skills" / "broken" / "SKILL.md").write_text("no front matter here", encoding="utf-8")
+
+    found = find_skills(tmp_path / "flow")
+    assert {name: skill.origin for name, skill in found.items()} == {
+        "beside": "this workflow", "from-claude": "Claude Code", "broken": "Claude Code", "shared-one": "shared with other tools",
+    }
+    registered = Step.model_validate({"id": "a", "name": "A", "executor": "agent", "agentId": "x", "agent": {"prompt": "p"}})
+    named = Step.model_validate({"id": "b", "name": "B", "executor": "agent", "agent": {"prompt": "p", "skills": ["from-claude"]}})
+    assert [skill.name for skill in skills_for(registered, tmp_path / "flow")] == ["beside"]
+    assert [skill.name for skill in skills_for(named, tmp_path / "flow")] == ["from-claude"]
+    prompt = system_prompt(tmp_path / "flow")
+    assert "- from-claude: Does from-claude things." in prompt and "- lab-value-check: Lab Value Check." in prompt
+
+
+def test_the_create_screen_loads_an_example_from_its_list_and_when_the_ai_names_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from force.examples import find_example
+    from force.skills_ui import SkillsScreen
+
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("FORCE_CONFIG_DIR", str(tmp_path / "config"))
+    lab = find_example("lab-value-check")
+    assert lab is not None
+    asked = lab.draft.model_copy(deep=True, update={"example": lab.slug})
+
+    async def drive() -> tuple[list[str], bool, bool, str]:
+        app = _home(tmp_path, generator=lambda request, previous: asked, start_new=True)
+        async with app.run_test(size=(130, 50)) as pilot:
+            await pilot.pause()
+            await pilot.press("tab", "enter")
+            await pilot.pause()
+            first = [path.parent.name for path in app.paths]
+            await pilot.press("ctrl+n")
+            await pilot.pause()
+            await pilot.press(*"load the lab example")
+            await pilot.press("ctrl+s")
+            await pilot.pause()
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            await pilot.pause()
+            names = [path.parent.name for path in app.paths]
+            has_data = (tmp_path / "lab-value-check" / "labs.csv").exists()
+            await pilot.press("k")
+            await pilot.pause()
+            return first + names, has_data, isinstance(app.screen, SkillsScreen), app.draft.title if app.draft else ""
+
+    names, has_data, skills_open, title = asyncio.run(drive())
+    assert names == ["adverse-event-triage", "adverse-event-triage", "lab-value-check"]
+    assert has_data is True and skills_open is True and title == "Lab Value Check"

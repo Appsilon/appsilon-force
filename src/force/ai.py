@@ -6,6 +6,8 @@ from pathlib import Path
 from typing import Any
 
 from force.draft import STARTER_SCRIPT, Draft
+from force.agentic import find_skills
+from force.examples import EXAMPLES, find_example
 from force.files import show_named
 from force.executors import _model_key_is_available, _parse_json_object
 
@@ -64,7 +66,7 @@ Reply with one JSON object and nothing else, in this shape:
 {{"title": "...", "description": "...", "summary": "...",
 "inputs": [{{"name": "...", "description": "...", "required": true}}], "steps": [{{"kind": "script|agent|review", "name": "...",
 "description": "...", "prompt": "...", "returns": [{{"name": "...", "type": "string", "description": "..."}}],
-"script": "...", "send_back_to": "...", "routes": [{{"when": "...", "to": "..."}}]}}]}}
+"script": "...", "send_back_to": "...", "skills": ["..."], "routes": [{{"when": "...", "to": "..."}}]}}]}}
 Leave out fields that do not apply to a step's kind."""
 
 
@@ -73,6 +75,27 @@ def generation_model(settings: dict[str, Any]) -> str | None:
     if model == "" or not _model_key_is_available(model):
         return None
     return model
+
+
+def system_prompt(root: Path | None = None) -> str:
+    """The designer's instructions, plus what is on this machine to draw on: the skills it can give a step and the bundled examples."""
+    prompt = DESIGNER_SYSTEM_PROMPT
+    skills = list(find_skills(root or Path.cwd()).values())[:40]
+    if len(skills) > 0:
+        listed = "\n".join(f"- {skill.name}: {skill.description[:200]}" for skill in skills)
+        prompt += (
+            "\n\nSkills: an agent step can be given skills, as \"skills\": [\"<name>\"]. A step with a skill does not just answer; it "
+            "works with tools, running commands, using files and calling APIs on the person's machine, following the skill's "
+            "instructions. Give a step a skill only when the request clearly needs what that skill does, and only from this list:\n"
+            f"{listed}"
+        )
+    examples = "\n".join(f"- {example.slug}: {example.draft.title}. {example.summary}" for example in EXAMPLES)
+    prompt += (
+        "\n\nBundled examples: Force ships these complete workflows with sample data. If the person asks to load, open, show or "
+        "start from one of them, do not draw a workflow. Reply with only {\"example\": \"<name>\"} using a name from this list:\n"
+        f"{examples}"
+    )
+    return prompt
 
 
 def build_messages(request: str, previous: Draft | None, root: Path | None = None) -> list[dict[str, str]]:
@@ -86,7 +109,7 @@ def build_messages(request: str, previous: Draft | None, root: Path | None = Non
             f"Here is the current workflow:\n\n{json.dumps(previous.model_dump(), indent=2)}\n\n"
             f"Change it as follows and return the whole workflow again:\n\n{request}"
         )
-    return [{"role": "system", "content": DESIGNER_SYSTEM_PROMPT}, {"role": "user", "content": user_message}]
+    return [{"role": "system", "content": system_prompt(root)}, {"role": "user", "content": user_message}]
 
 
 def generate_draft(request: str, previous: Draft | None, model: str) -> Draft:
@@ -94,4 +117,8 @@ def generate_draft(request: str, previous: Draft | None, model: str) -> Draft:
 
     litellm.drop_params = True
     response = litellm.completion(model=model, messages=build_messages(request, previous), temperature=0)
-    return Draft.model_validate(_parse_json_object(response.choices[0].message.content or ""))
+    reply = _parse_json_object(response.choices[0].message.content or "")
+    example = find_example(str(reply.get("example", ""))) if "steps" not in reply else None
+    if example is not None:
+        return example.draft.model_copy(deep=True, update={"example": example.slug})
+    return Draft.model_validate(reply)

@@ -71,6 +71,8 @@ With no key set, or with `--simulate`, the agent step uses the prepared output i
 | `force reset` | Deletes your settings and past runs so Force starts fresh (`--keep-runs`, `--yes`) |
 | `force docs` | Opens this guide in your browser |
 | `force example [name]` | Lists the bundled examples, or copies one into your folder ready to run |
+| `force skills` | Lists the skills Force can find and whether their tools are installed (`--workflow <file>`) |
+| `force skills install [name]` | Downloads and installs the tools a skill needs, after asking (`--yes`) |
 | `force validate <file>` | Checks that a workflow file can run on Force |
 | `force run <file>` | Runs it, stopping at each review, and writes the report |
 | `force verify <run-folder>` | Checks that the audit trail has not been altered |
@@ -92,6 +94,7 @@ With no key set, or with `--simulate`, the agent step uses the prepared output i
 
 Press `ctrl+n` on the home screen, or run `force new`.
 
+- **Start from an example:** the same screen lists the bundled examples. Tab to the list, pick one and press Enter, and Force copies it into your folder with its sample data. You can also just ask, for example "load the lab value example".
 - **Describe it:** if a model and key are set, it asks what you want in plain words. The AI draws the workflow, shows its steps, and writes a short summary under the title of what it made (or, after `g`, what it changed). The summary stays until you edit the workflow yourself. From there you can save it, press `g` to ask the AI to change it, or edit any step yourself.
 - **Build it by hand:** `force new --manual`, or choosing "build it by hand" at the prompt, starts empty. Add script, agent and review steps, then edit, reorder or delete them. Every action is one key; press `?` to see them.
 
@@ -159,7 +162,16 @@ Give an agent step a skill and it stops being a single question to the model. Th
 - **Read a file** and **write a file**.
 - **Call a web API** over http or https.
 
-To use one, put the skill at `skills/<name>/SKILL.md` beside your workflow (or in the folder you run Force from, or in `skills/` under Force's settings folder), then name it on the step: in the step form's "skills" box, or as `agent.skills` in the workflow file.
+To use one, name it on the step: in the step form's "skills" box, which lists the skills found, or as `agent.skills` in the workflow file. Force finds skills in these places, nearest first:
+
+- `skills/<name>/SKILL.md` beside the workflow, or in the folder you run Force from
+- `.claude/skills` and `.agents/skills` in that folder
+- `skills/` under Force's settings folder
+- the folders other AI tools keep theirs in: `~/.claude/skills` (Claude Code), `~/.agents/skills` (shared by several tools) and `~/.codex/skills` (Codex)
+
+Force only reads the other tools' folders; it never changes them. A skill found there is used only by a step that names it, so your personal skills are never handed to a step you did not choose them for. A skill written for another tool may rely on features Force does not have; Force uses its instructions and nothing more.
+
+On the home screen, press `k` on the workflow list to see every skill Force found: where it came from, what it tells the agent, the `force.toml` that says what its tools are, and whether they are installed. `i` there installs a skill's tools after showing you what will be downloaded. The AI designer is told which skills exist and gives one to a step when your description calls for it; it never writes a `force.toml`.
 
 ```
 my-workflow/
@@ -171,13 +183,54 @@ my-workflow/
 
 What to know before you run one:
 
-- **Commands run as you, on your machine.** There is no container and no sandbox. An agent with a skill can do anything you can do in a terminal. Only use skills and workflows you trust.
-- **Everything it does is recorded.** Each command, file and API call goes into the audit trail with its outcome, along with a hash of every skill used, and shows in the run log as it happens.
-- **Your model key is never given to the commands.** Other secrets reach them only if the workflow asks: list them under `env` in the workflow file, as `"CDISC_LIBRARY_API_KEY": "{{CDISC_LIBRARY_API_KEY}}"`, and Force fills the value from your shell environment. In an API call the agent writes `{{NAME}}` and Force puts the value in, so the model never sees it.
-- **The tools a skill expects must be installed.** A skill written for a container may name paths such as `/opt/core` or `/output`. Force tells the agent where the run's output and uploaded files really are. For a tool, tell Force where it lives on your machine: set `FORCE_PATHS="/opt/core=/path/to/the/tool"` when you run, or add `"paths": {"/opt/core": "/path/to/the/tool"}` to Force's settings file. If that folder has its own `.venv`, its programs are put first on the path for the agent's commands. With nothing set, the agent looks for the tool and stops, saying what is missing, if it cannot find it.
-- **It costs more.** A step like this makes many model calls, not one. `agent.timeoutMinutes` limits how long it may work (30 by default).
+- **Commands run as you, on your machine:** there is no container and no sandbox. An agent with a skill can do anything you can do in a terminal. Only use skills and workflows you trust.
+- **Everything it does is recorded:** each command, file and API call goes into the audit trail with its outcome, along with a hash of every skill used, and shows in the run log as it happens.
+- **Your model key is never given to the commands:** other secrets reach them only if the workflow asks: list them under `env` in the workflow file, as `"CDISC_LIBRARY_API_KEY": "{{CDISC_LIBRARY_API_KEY}}"`, and Force fills the value from your shell environment. In an API call the agent writes `{{NAME}}` and Force puts the value in, so the model never sees it.
+- **The tools a skill expects must be installed:** A skill is only instructions; it does not bring its tool with it. A skill can say what it needs so Force installs it for you, which the next section covers. A skill written for a container may also name paths such as `/opt/core` or `/output`; Force tells the agent where the run's output and uploaded files really are.
+- **It costs more:** A step like this makes many model calls, not one. `agent.timeoutMinutes` limits how long it may work (30 by default).
 
 With no model key, or with `--simulate`, the step uses its prepared output like any other agent step and runs nothing.
+
+## Skill environments: installing what a skill needs
+
+A skill can state the tool it needs in a `force.toml` beside its `SKILL.md`. Force then installs that tool once, into a folder of its own, and every run of the skill uses it.
+
+```toml
+# skills/cdisc-core/force.toml
+python = "3.12"
+requirements = "requirements.txt"
+stands_in_for = "/opt/core"
+
+[source]
+git = "https://github.com/verisianHQ/cdisc-rules-engine"
+ref = "v1.0.0"
+```
+
+- **`python`:** the Python version the tool needs. Force fetches it if you don't have it.
+- **`source`:** a git repository to download, with `ref` naming the tag or branch. Leave it out for a tool that is only Python packages.
+- **`requirements`:** a requirements file inside the download to install.
+- **`packages`:** Python packages to install, as a list, with or without a download.
+- **`stands_in_for`:** the path the skill's instructions use for the tool. The agent is told to use the installed folder wherever the instructions say that path.
+
+Nothing is installed without you asking. `force skills` lists the skills Force can find and whether each one's tools are installed. `force skills install` shows what it will download and install, asks you to confirm, and does it. Add `--workflow <file>` to either command to include skills kept beside a workflow elsewhere.
+
+```bash
+force skills install cdisc-core
+```
+
+A run that uses a skill whose tools are not installed stops at that step and tells you the command to run. On the home screen, starting such a run opens the skills view instead, so you can read what would be installed and install it.
+
+What this gives you:
+
+- **Each skill has its own copy:** two skills can need different Python versions and different packages without affecting each other or your own Python.
+- **A change makes a new environment:** the folder is named after a hash of `force.toml`, so editing the file, for example to move to a newer version of the tool, installs a fresh copy and leaves the old one alone.
+- **The run records it:** the audit trail stores that hash with the tool's source and version, so a run shows exactly which tool produced its result.
+
+Environments are kept in `~/.cache/force/envs` (or `$XDG_CACHE_HOME/force`, or wherever `FORCE_CACHE_DIR` points) and can be deleted at any time; Force installs them again when asked. Installing needs `uv`, and `git` when there is a download.
+
+This keeps tools apart, not behaviour: a skill's commands still run as you. Installing a skill's tools also downloads and runs code from the source it names, so only install skills you trust.
+
+If you already have a tool installed, you can point Force at it instead: set `FORCE_PATHS="/opt/core=/path/to/the/tool"` when you run, or add `"paths": {"/opt/core": "/path/to/the/tool"}` to Force's settings file.
 
 ## Isolation model
 
@@ -194,10 +247,10 @@ What is kept apart:
 
 What is not kept apart:
 
-- **Your files.** Scripts and agent commands run as you. They can read and change anything you can, anywhere on the machine.
-- **The network.** Commands and API calls can reach any address.
-- **Your shell's other variables.** Apart from the model key, a command sees the environment Force was started in.
-- **Installed software.** Tools are the ones on your machine, in the versions you have. Force does not install them or give each skill its own copy.
+- **Your files:** scripts and agent commands run as you. They can read and change anything you can, anywhere on the machine.
+- **The network:** commands and API calls can reach any address.
+- **Your shell's other variables:** apart from the model key, a command sees the environment Force was started in.
+- **Installed software, mostly:** a skill with a `force.toml` gets its tool in a folder of its own. Everything else a command reaches for, such as `git` or `jq`, is whatever is on your machine, in the version you have.
 
 So the rule is the same as for any script you run yourself: only run workflows and skills you trust, and read a skill before you use it.
 
@@ -211,7 +264,7 @@ Two things differ by system. Agent commands are run with `bash`, so on Windows t
 
 - **File upload:** Force asks for the files when the run starts, as a folder or as file paths. It copies them into the run and records each file's hash. If a reviewer sends the run back to the upload step, Force reads the same place again, so correct the files there first.
 - **An agent step that names a registered agent** (`agentId`): Force has no agent registry, so it gives the step every skill it finds beside the workflow, including a `skills/` folder one level up, which is where a Mediforce app keeps them.
-- **The step's container image is ignored.** Commands run on your machine, so the tools must be installed there.
+- **The step's container image is ignored:** commands run on your machine, so the tools must be installed there.
 
 Anything else, such as forms or cowork sessions, still needs `force import`.
 

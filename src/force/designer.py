@@ -25,6 +25,7 @@ from force.draft import (
     flow_rows,
     send_back_index,
 )
+from force.examples import EXAMPLES
 from force.ui import Key, Picker
 
 KIND_COLOURS = {"script": "#7db5ea", "agent": GREEN, "review": AMBER}
@@ -34,6 +35,8 @@ KIND_HINTS = {
     "review": "A person approves, sends back or rejects.",
 }
 INDENT = " " * 13
+
+EXAMPLE_PREFIX = "example:"
 
 Generator = Callable[[str, Draft | None], Draft]
 
@@ -45,6 +48,8 @@ def step_line(draft: Draft, index: int, routes_drawn: bool = False) -> Text:
     line.append(f"{KIND_LABELS[step.kind].lower():<9}", style=KIND_COLOURS[step.kind])
     line.append(step.name or "unnamed step", style="bold")
     line.append(f"\n{INDENT}{step.description.strip() or KIND_HINTS[step.kind]}", style="dim")
+    if len(step.skills) > 0:
+        line.append(f"\n{INDENT}skill{'s' if len(step.skills) != 1 else ''}: {', '.join(step.skills)}", style=GREEN)
     following = draft.steps[index + 1].name if index + 1 < len(draft.steps) else "done"
     always = next((route.to for route in step.routes if route.when == ""), following)
     for route in step.routes:
@@ -92,6 +97,8 @@ class Flow(Picker):
         head = Text.assemble((f"{position + 1} ", "dim"), (KIND_LABELS[step.kind].lower(), KIND_COLOURS[step.kind]))
         parts = [head, *Text(step.name or "unnamed step", style="bold").wrap(self.app.console, width - 4)]
         parts += Text(step.description.strip() or KIND_HINTS[step.kind], style="dim").wrap(self.app.console, width - 4)
+        if len(step.skills) > 0:
+            parts += Text(f"skills: {', '.join(step.skills)}", style=GREEN).wrap(self.app.console, width - 4)
         if step.kind == "review":
             back = self.draft.steps[send_back_index(self.draft, position)].name  # type: ignore[union-attr]
             parts += Text(f"send back → {back}", style="dim").wrap(self.app.console, width - 4)
@@ -231,9 +238,13 @@ class Dialog(ModalScreen[str | None]):
             yield Static(self.heading, classes="heading")
             yield Static(self.hint, classes="quiet")
             yield Input(value=self.text, id="request") if self.one_line is True else TextArea(self.text, id="request", tab_behavior="focus")
+            yield from self.extra()
             with Horizontal(classes="keys"):
                 yield Key(self.submit_label, "enter" if self.one_line is True else "ctrl+s", "screen.submit", id="submit")
                 yield Key(self.close_label, "esc", "screen.close", id="close")
+
+    def extra(self) -> ComposeResult:
+        return iter(())
 
     def on_mount(self) -> None:
         self.query_one("#request").focus()
@@ -261,6 +272,27 @@ class PromptScreen(Dialog):
         else:
             self.heading = "What should change?"
             self.hint = "The AI redraws the whole workflow with your change."
+        self.first_time = first_time
+
+    def extra(self) -> ComposeResult:
+        if self.first_time is False:
+            return
+        yield Static("or start from an example: tab here, pick one, press enter", classes="field")
+        yield Picker(id="examples")
+
+    def on_mount(self) -> None:
+        super().on_mount()
+        if self.first_time is True:
+            lines = [Text.assemble((example.draft.title, "bold"), (f"\n{example.summary}", "dim")) for example in EXAMPLES]
+            self.query_one("#examples", Picker).set_items(lines, index=None)
+
+    def on_picker_highlighted(self, event: Picker.Highlighted) -> None:
+        event.stop()
+
+    def on_picker_selected(self, event: Picker.Selected) -> None:
+        event.stop()
+        if event.picker.index is not None:
+            self.dismiss(f"{EXAMPLE_PREFIX}{EXAMPLES[event.picker.index].slug}")
 
     def action_submit(self) -> None:
         request = self.query_one("#request", TextArea).text.strip()
@@ -339,10 +371,11 @@ class GeneratingScreen(ModalScreen[str | None]):
 class StepForm(ModalScreen[DraftStep | None]):
     BINDINGS = [Binding("escape", "close", "Cancel")]
 
-    def __init__(self, step: DraftStep, earlier_names: list[str]) -> None:
+    def __init__(self, step: DraftStep, earlier_names: list[str], skill_names: list[str] | None = None) -> None:
         super().__init__()
         self.step = step
         self.earlier_names = earlier_names
+        self.skill_names = skill_names or []
 
     def compose(self) -> ComposeResult:
         with VerticalScroll(classes="card"):
@@ -357,7 +390,8 @@ class StepForm(ModalScreen[DraftStep | None]):
                 yield TextArea(self.step.prompt, id="step-prompt", tab_behavior="focus")
                 yield Static("what it must return, one per line:  name (type): what it is", classes="field")
                 yield TextArea(returns_as_text(self.step.returns), id="returns", tab_behavior="focus")
-                yield Static("skills, separated by commas. With a skill the agent can run commands, use files and call APIs on this machine", classes="field")
+                found = f"Found here: {', '.join(self.skill_names)}" if len(self.skill_names) > 0 else "None found here yet"
+                yield Static(f"skills, separated by commas. With a skill the agent runs commands and calls APIs on this machine. {found}", classes="field")
                 yield Input(value=", ".join(self.step.skills), id="step-skills")
             if self.step.kind == "script":
                 yield Static("python script, must write result.json into FORCE_OUTPUT_DIR", classes="field")
