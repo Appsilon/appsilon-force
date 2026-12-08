@@ -597,16 +597,22 @@ def test_escape_quits_and_offers_to_save_unsaved_work(tmp_path: Path) -> None:
     assert not (tmp_path / "q" / "kept").exists()
 
 
-def test_escape_quits_straight_away_when_nothing_is_unsaved(tmp_path: Path) -> None:
-    async def drive() -> bool:
+def test_escape_asks_before_quitting_even_when_everything_is_saved(tmp_path: Path) -> None:
+    async def drive() -> tuple[str, bool, bool]:
         app = _home(tmp_path)
         async with app.run_test(size=(130, 44)) as pilot:
             await pilot.pause()
             await pilot.press("escape")
             await pilot.pause()
-            return app.is_running
+            asked = str(app.screen.query_one(".quiet").render())
+            await pilot.press("escape")
+            await pilot.pause()
+            stayed = app.is_running and type(app.screen).__name__ != "ChoiceScreen"
+            await pilot.press("escape", "q")
+            await pilot.pause()
+            return asked, stayed, app.is_running
 
-    assert asyncio.run(drive()) is False
+    assert asyncio.run(drive()) == ("Everything is saved.", True, False)
 
 
 def test_home_arrows_move_between_panes_and_enter_sends_a_comment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -1092,9 +1092,6 @@ class HomeApp(ForceApp[None]):
             return
         unsaved = self._unsaved()
         working = sum(1 for run in self.runs if run.state == "running")
-        if len(unsaved) == 0 and working == 0:
-            self._leave()
-            return
         details: list[str] = []
         choices: list[tuple[str, str, str]] = []
         if len(unsaved) > 0:
@@ -1108,4 +1105,4 @@ class HomeApp(ForceApp[None]):
             if choice == "quit" or (choice == "save" and await self._save_all() is True):
                 self._leave()
 
-        self.push_screen(ChoiceScreen("Quit Force?", " ".join(details), choices), answered)
+        self.push_screen(ChoiceScreen("Quit Force?", " ".join(details) or "Everything is saved.", choices), answered)
