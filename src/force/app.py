@@ -33,7 +33,7 @@ from force.draft import (
 )
 from force.agentic import AgentStop, find_skills, skills_for, uses_tools
 from force.audit import read_events
-from force.worker import PROGRESS, start_worker
+from force.worker import ALIVE, PROGRESS, is_alive, start_worker
 from force.examples import find_example, write_example
 from force.skills_ui import SkillsScreen
 from force.definition import WorkflowDefinition
@@ -106,7 +106,6 @@ class Run:
     report_path: Path | None = None
     run_dir: Path | None = None
     seen: int = 0
-    worker: Any = None
 
 
 class ChoiceScreen(ModalScreen[str | None]):
@@ -263,13 +262,13 @@ class HomeApp(ForceApp[None]):
 
     async def on_mount(self) -> None:
         self.paths = self._workflows()
-        self._adopt_waiting_runs()
+        self._adopt_runs()
         self.set_interval(0.3, self._watch_runs)
         await self._list_workflows(self.paths[0] if len(self.paths) > 0 else None)
         self.query_one("#workflows").focus()
 
-    def _adopt_waiting_runs(self) -> bool:
-        """List runs that are stopped at a review and not yet on screen: left from before, or begun by a run in the background."""
+    def _adopt_runs(self) -> bool:
+        """List runs that are not yet on screen: stopped at a review, or still working in the background from an earlier session."""
         known = {run.run_dir for run in self.runs}
         found = [waiting for place in self.folders.values() for waiting in waiting_runs(place / ".force" / "runs") if waiting not in known]
         for run_dir in found:
@@ -292,7 +291,18 @@ class HomeApp(ForceApp[None]):
             progress = run_dir / PROGRESS
             run.seen = len(progress.read_text(encoding="utf-8").split("\n")) - 1 if progress.exists() else 0
             self.runs.append(run)
-        return len(found) > 0
+        known = {run.run_dir for run in self.runs}
+        beating = [beat.parent for place in self.folders.values() for beat in (place / ".force" / "runs").glob(f"*/{ALIVE}")]
+        working = [run_dir for run_dir in beating if run_dir not in known and is_alive(run_dir) and not (run_dir / "state.json").exists()]
+        for run_dir in working:
+            try:
+                manifest = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            run = Run(title=manifest["workflow"]["title"] or manifest["workflow"]["name"], path=Path(manifest["workflowFile"]), run_dir=run_dir)
+            run.log_lines = [Text.assemble((f"{name}: ", "dim"), str(value)) for name, value in manifest.get("input", {}).items()]
+            self.runs.append(run)
+        return len(found) + len(working) > 0
 
 
     def _workflows(self) -> list[Path]:
@@ -886,7 +896,7 @@ class HomeApp(ForceApp[None]):
             run = Run(title=title, path=path, run_dir=new_run_dir(folder_of(path, self.folders, self.root) / ".force" / "runs", definition.name))
             order = {"workflow": str(path), "input": values, "reviewer": reviewer_name(self.settings), "model": str(self.settings["model"])}
             (run.run_dir / "start.json").write_text(json.dumps(order), encoding="utf-8")
-            run.worker = start_worker(run.run_dir)
+            start_worker(run.run_dir)
             run.log_lines = [Text.assemble((f"{name}: ", "dim"), str(value)) for name, value in values.items()]
             self.runs.append(run)
             await self._view(run)
@@ -912,12 +922,12 @@ class HomeApp(ForceApp[None]):
         return False
 
     async def _watch_runs(self) -> None:
-        """Read what each working run's background process has written since the last look, and adopt runs that began waiting."""
-        changed = self._adopt_waiting_runs()
+        """Read what each working run's background process has written since the last look, and adopt runs begun elsewhere."""
+        changed = self._adopt_runs()
         for run in [run for run in self.runs if run.state == "running" and run.run_dir is not None]:
+            gone = is_alive(run.run_dir) is False
             progress = run.run_dir / PROGRESS
             lines = progress.read_text(encoding="utf-8").split("\n")[:-1] if progress.exists() else []
-            gone = run.worker is not None and run.worker.poll() is not None
             for line in lines[run.seen:]:
                 run.seen += 1
                 changed = True
@@ -993,7 +1003,7 @@ class HomeApp(ForceApp[None]):
         if run.run_dir is not None:
             order = {"verdict": verdict_name, "comment": comment, "reviewer": reviewer_name(self.settings), "model": str(self.settings["model"])}
             (run.run_dir / "decision.json").write_text(json.dumps(order), encoding="utf-8")
-            run.worker = start_worker(run.run_dir)
+            start_worker(run.run_dir)
 
     async def _finished(self, run: Run, report_path: Path | None, status: str) -> None:
         run.state = "finished"

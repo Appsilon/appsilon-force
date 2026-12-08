@@ -5,7 +5,6 @@ import json
 import os
 import re
 import sys
-import time
 from pathlib import Path
 from typing import Any
 
@@ -1173,22 +1172,23 @@ def test_a_run_still_working_when_force_is_quit_carries_on_and_waits_for_review(
             await pilot.pause()
             return warning
 
-    async def reopen() -> list[str]:
+    async def reopen() -> tuple[list[str], list[str]]:
         app = _home(tmp_path)
         async with app.run_test(size=(130, 44)) as pilot:
             await pilot.pause()
-            return [f"{run.title}: {run.step.name}" for run in app.runs]
+            on_opening = [f"{run.title}: {run.state}" for run in app.runs]
+            for _ in range(200):
+                await pilot.pause(0.05)
+                if app.runs[0].state == "review":
+                    break
+            return on_opening, [f"{run.title}: {run.step.name}" for run in app.runs]
 
     warning = asyncio.run(start_and_quit())
     assert "in the background" in warning
     run_dir = next((tmp_path / ".force" / "runs").iterdir())
     assert not (run_dir / "state.json").exists(), "quitting should not wait for the run"
-    for _ in range(200):
-        if (run_dir / "state.json").exists():
-            break
-        time.sleep(0.05)
+    assert asyncio.run(reopen()) == (["Slow: running"], ["Slow: Check"])
     assert json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))["status"] == "waiting"
-    assert asyncio.run(reopen()) == ["Slow: Check"]
 
 
 def test_first_run_saves_defaults_when_the_preferences_screen_is_cancelled(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1278,3 +1278,32 @@ def test_workflows_in_remembered_folders_are_listed_with_their_folder_and_keep_t
     assert CliRunner().invoke(cli, ["folders", "forget", "study"]).exit_code == 0
     assert config.get_folders(config.load_config()) == {"Force": main}
     assert CliRunner().invoke(cli, ["folders", "forget", "study"]).exit_code == 1
+
+
+def test_a_background_run_that_died_is_shown_as_failed_and_a_long_dead_one_is_not_shown(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from force import worker
+
+    monkeypatch.setenv("FORCE_CONFIG_DIR", str(tmp_path / "config"))
+    runs = tmp_path / ".force" / "runs"
+    for name in ("just-died", "long-dead"):
+        (runs / name).mkdir(parents=True)
+        (runs / name / "manifest.json").write_text(json.dumps({"workflow": {"title": name, "name": name}, "workflowFile": str(tmp_path / "w.wd.json"), "input": {}}), encoding="utf-8")
+        (runs / name / worker.ALIVE).touch()
+    old = time.time() - 3600
+    os.utime(runs / "long-dead" / worker.ALIVE, (old, old))
+
+    async def drive() -> tuple[list[str], list[str]]:
+        app = _home(tmp_path)
+        async with app.run_test(size=(130, 44)) as pilot:
+            await pilot.pause()
+            on_opening = [f"{run.title}: {run.state}" for run in app.runs]
+            monkeypatch.setattr(worker, "GONE_AFTER_SECONDS", 0)
+            for _ in range(40):
+                await pilot.pause(0.05)
+                if app.runs[0].state == "finished":
+                    break
+            return on_opening, [line.plain for line in app.runs[0].log_lines]
+
+    on_opening, log = asyncio.run(drive())
+    assert on_opening == ["just-died: running"]
+    assert any("stopped without saying why" in line for line in log)

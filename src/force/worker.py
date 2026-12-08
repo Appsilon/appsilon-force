@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +15,9 @@ from force.executors import Paused
 from force.report import write_report
 
 PROGRESS = "progress.jsonl"
+ALIVE = "alive"
+BEAT_SECONDS = 3
+GONE_AFTER_SECONDS = 15
 
 
 def start_worker(run_dir: Path) -> subprocess.Popen[bytes]:
@@ -22,8 +27,17 @@ def start_worker(run_dir: Path) -> subprocess.Popen[bytes]:
         if sys.platform == "win32"
         else {"start_new_session": True}
     )
+    (run_dir / ALIVE).touch()
     quiet = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
     return subprocess.Popen([sys.executable, "-m", "force.worker", str(run_dir)], **quiet, **apart)
+
+
+def is_alive(run_dir: Path) -> bool:
+    """Whether a run's background process is still going: it refreshes a file every few seconds and removes it when it stops."""
+    try:
+        return time.time() - (run_dir / ALIVE).stat().st_mtime < GONE_AFTER_SECONDS
+    except OSError:
+        return False
 
 
 def _note(run_dir: Path, event: str, **facts: Any) -> None:
@@ -38,6 +52,13 @@ def work(run_dir: Path) -> None:
     waiting at a review, or finished with a status and a report.
     """
     apply_credentials()
+    stopped = threading.Event()
+
+    def beat() -> None:
+        while not stopped.wait(BEAT_SECONDS):
+            (run_dir / ALIVE).touch()
+
+    threading.Thread(target=beat, daemon=True).start()
 
     def on_progress(event: str, step: Step, details: dict[str, Any]) -> None:
         _note(run_dir, event, name=step.name, executor=step.executor, decides=len(step.verdicts) > 0, details=details)
@@ -67,6 +88,9 @@ def work(run_dir: Path) -> None:
         _note(run_dir, "ended", status=status, report=str(report))
     except Exception as error:
         _note(run_dir, "ended", status=f"failed: {error}", report=None)
+    finally:
+        stopped.set()
+        (run_dir / ALIVE).unlink(missing_ok=True)
 
 
 if __name__ == "__main__":
