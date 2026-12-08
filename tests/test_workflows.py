@@ -1192,3 +1192,24 @@ def test_two_uploaded_files_with_one_name_stop_the_run(tmp_path: Path) -> None:
                           reviewed_step_id=None, simulate=False, reviewer="t", model_override="")
     with pytest.raises(StepFailure, match="more than one file is called dm.xpt"):
         run_upload(step, context)
+
+
+def test_a_file_named_from_the_launch_folder_reaches_a_script_in_the_workflow_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from force.definition import load_definition
+    from force.engine import run_workflow
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "numbers.csv").write_text("n\n1\n2\n", encoding="utf-8")
+    draft = Draft(title="Count", inputs=inputs_from_text("listing: a file"), steps=[
+        DraftStep(kind="script", name="Count Rows", script=_writes('{"rows": len(open(given["listing"]).read().splitlines()) - 1}')),
+    ])
+    path = write_workflow(tmp_path / "count", to_workflow(draft))
+    (tmp_path / "count" / "inside.csv").write_text("n\n1\n", encoding="utf-8")
+    definition, definition_hash = load_definition(path)
+
+    def rows(listing: str) -> int:
+        run_dir = run_workflow(definition, definition_hash, path, tmp_path / "runs", {"listing": listing}, True, "tester", "", lambda kind, step, payload: None)
+        return json.loads((run_dir / "steps" / "count-rows-1" / "result.json").read_text(encoding="utf-8"))["rows"]
+
+    assert rows("numbers.csv") == 2
+    assert rows("inside.csv") == 1
