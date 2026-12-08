@@ -67,6 +67,7 @@ class _Importer:
         self.source = source
         self.skills_beside = skills_beside or []
         self.skills_used: list[str] = []
+        self.upload_limits_dropped = False
         self.steps: list[dict[str, Any]] = list(source.get("steps", []))
         self.steps_by_id = {step["id"]: step for step in self.steps}
         self.transitions: list[dict[str, Any]] = [dict(entry) for entry in source.get("transitions", [])]
@@ -179,6 +180,8 @@ class _Importer:
             agent_config["outputSchema"] = config["outputSchema"]
         if config.get("model") is not None:
             agent_config["model"] = config["model"]
+        if config.get("timeoutMinutes") is not None:
+            agent_config["timeoutMinutes"] = config["timeoutMinutes"]
         kept = {**_base(step), "executor": "agent", "agent": agent_config}
         if step.get("autonomyLevel") is not None:
             kept["autonomyLevel"] = step["autonomyLevel"]
@@ -253,6 +256,10 @@ class _Importer:
             config = {key: value for key, value in ((step["ui"].get("config") or {}).items()) if key in ("minFiles", "acceptedTypes")}
             self.output_steps.append({**_base(step), "executor": "human", "ui": {"component": "file-upload", "config": config}})
             self._note(step, RUNS, "Force asks for the files, as a folder or file paths, when the run starts")
+            original = step["ui"].get("config") or {}
+            media_types = [kind for kind in original.get("acceptedTypes", []) if not str(kind).startswith(".")]
+            if "maxFiles" in original or len(media_types) > 0:
+                self.upload_limits_dropped = True
             return
         if len(step.get("params", [])) > 0:
             fields = ", ".join(str(param.get("name")) for param in step["params"])
@@ -362,6 +369,8 @@ class _Importer:
             two_choice = any(len(step.get("verdicts") or {}) == 2 for step in self.output_steps)
             result = {**{key: result[key] for key in ("namespace",) if key in result}, **to_workflow(draft)}
             general.append("It opens in Force's designer, so you can edit its steps there.")
+            if self.upload_limits_dropped:
+                general.append("Upload limits Force does not use were left out: the most files allowed, and file types given as media types.")
             if two_choice:
                 general.append("Reviews now offer Approve, Send back and Reject; the original had no Reject.")
             if any((step.get("agent") or {}).get("model") for step in self.steps):

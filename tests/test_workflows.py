@@ -288,7 +288,7 @@ def test_model_gets_one_more_try_when_its_reply_breaks_the_contract(tmp_path, mo
     schema = {"type": "object", "required": ["paragraph"], "properties": {"paragraph": {"type": "string"}}}
     step = Step(id="write", name="Write", executor="agent", agent=AgentConfig(prompt="Write.", model="openai/gpt-4o", outputSchema=schema))
     context = StepContext(workflow_dir=tmp_path, step_dir=tmp_path, attempt=1, inputs={"steps": {}, "input": {}},
-                          reviewed_step_id=None, simulate=False, plain=True, reviewer="t", theme="dark", model_override="")
+                          reviewed_step_id=None, simulate=False, reviewer="t", model_override="")
     outcome = run_agent(step, context)
     assert outcome.result == {"paragraph": "Fixed."}
     assert outcome.details["reply_attempts"] == 2
@@ -710,7 +710,7 @@ def test_a_branching_draft_reads_back_and_each_run_takes_its_own_branch(tmp_path
 
     def steps_run(grade: str) -> list[str]:
         ran: list[str] = []
-        run_workflow(definition, definition_hash, path, tmp_path / "runs", {"grade": grade}, True, True, "tester", "dark", "",
+        run_workflow(definition, definition_hash, path, tmp_path / "runs", {"grade": grade}, True, "tester", "",
                      lambda kind, step, payload: ran.append(step.id) if kind == "completed" else None)
         return ran
 
@@ -825,7 +825,7 @@ def test_every_bundled_example_is_editable_and_runs_to_the_end_without_a_model(t
         assert find_problems(definition) == []
         finished: list[str] = []
         run_dir = run_workflow(
-            definition, definition_hash, path, tmp_path / "runs", example.try_with, True, True, "tester", "dark", "",
+            definition, definition_hash, path, tmp_path / "runs", example.try_with, True, "tester", "",
             lambda kind, step, payload: finished.append(step.id) if kind == "completed" else None,
             lambda step, payload: ("approve", ""),
         )
@@ -911,7 +911,7 @@ def test_the_mediforce_cdisc_workflow_shape_runs_unchanged_with_a_skill_and_tool
     monkeypatch.setattr(litellm, "completion", _scripted_model(turns, seen))
     log: list[str] = []
     run_dir = run_workflow(
-        definition, definition_hash, path, tmp_path / "runs", {"upload_datasets": str(tmp_path / "delivery")}, False, True, "tester", "dark",
+        definition, definition_hash, path, tmp_path / "runs", {"upload_datasets": str(tmp_path / "delivery")}, False, "tester",
         "openrouter/test-model", lambda kind, step, payload: log.append(str(payload.get("text", kind))), lambda step, payload: ("approve", ""),
     )
 
@@ -989,7 +989,7 @@ def test_a_skill_with_a_force_toml_gets_its_own_environment_and_the_agent_uses_i
 
     def run(turns: list[Any], seen: list[dict[str, Any]], log: list[str]) -> Path:
         monkeypatch.setattr(litellm, "completion", _scripted_model(turns, seen))
-        return run_workflow(definition, definition_hash, path, tmp_path / "runs", {}, False, True, "tester", "dark", "openrouter/test-model",
+        return run_workflow(definition, definition_hash, path, tmp_path / "runs", {}, False, "tester", "openrouter/test-model",
                             lambda kind, step, payload: log.append(str(payload.get("text") or payload.get("error") or kind)))
 
     not_installed: list[str] = []
@@ -1126,6 +1126,8 @@ def test_importing_an_upload_agent_review_workflow_gives_an_editable_one_with_it
         ("files", "Upload Datasets"), ("agent", "Validate with CDISC CORE"), ("review", "Review Conformance Report"),
     ]
     assert draft.steps[0].accepted == [".xpt"] and draft.steps[1].skills == ["cdisc-core"] and draft.steps[2].send_back_to == "Upload Datasets"
+    assert draft.steps[1].timeout_minutes == 30 and written["steps"][1]["agent"]["timeoutMinutes"] == 30
+    assert "the most files allowed" in outcome.output.replace("\n", " ")
     assert "runs with less" in outcome.output and "opens in the designer" in outcome.output
 
     with_form = {**workflow, "steps": [{"id": "intake", "name": "Intake", "executor": "human", "params": [{"name": "study"}]}, *workflow["steps"][1:]],

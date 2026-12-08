@@ -37,7 +37,6 @@ class AgentConfig(BaseModel):
     model: str | None = None
     outputSchema: dict[str, Any] | None = None
     skills: list[Any] = Field(default_factory=list)
-    image: str | None = None
     timeoutMinutes: int | None = None
     tools: bool | None = None
 

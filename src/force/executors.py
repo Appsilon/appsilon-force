@@ -8,7 +8,6 @@ import shutil
 import subprocess
 import sys
 from dataclasses import dataclass, field
-from importlib.metadata import entry_points
 from pathlib import Path
 from typing import Any, Callable
 
@@ -57,9 +56,7 @@ class StepContext:
     inputs: dict[str, Any]
     reviewed_step_id: str | None
     simulate: bool
-    plain: bool
     reviewer: str
-    theme: str
     model_override: str
     ask_verdict: Callable[[Step, dict[str, Any]], tuple[str, str]] | None = None
     env: dict[str, str] = field(default_factory=dict)
@@ -230,7 +227,7 @@ def run_human(step: Step, context: StepContext) -> StepOutcome:
     if context.ask_verdict is not None:
         verdict_name, comment = context.ask_verdict(step, reviewed)
     else:
-        verdict_name, comment = ask_for_verdict(step, reviewed, context.plain, context.theme)
+        verdict_name, comment = ask_for_verdict(step, reviewed)
     return StepOutcome(
         result={"verdict": verdict_name, "comment": comment},
         details={"reviewer": context.reviewer, "reviewedStep": context.reviewed_step_id},
@@ -272,7 +269,4 @@ Executor = Callable[[Step, StepContext], StepOutcome]
 
 
 def load_executors() -> dict[str, Executor]:
-    executors: dict[str, Executor] = {"script": run_script, "agent": run_agent, "human": run_human, "upload": run_upload}
-    for plugin in entry_points(group="force.executors"):
-        executors[plugin.name] = plugin.load()
-    return executors
+    return {"script": run_script, "agent": run_agent, "human": run_human, "upload": run_upload}

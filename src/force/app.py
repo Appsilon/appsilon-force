@@ -3,11 +3,10 @@ from __future__ import annotations
 import asyncio
 import json
 import shutil
-import threading
 import webbrowser
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, NamedTuple
 
 from rich.text import Text
 from textual import events, work
@@ -54,35 +53,43 @@ STEP_KEYS = {
     "e": "edit", "c": "duplicate", "u": "move(-1)", "m": "move(1)", "d": "delete",
 }
 EVERY_MODE = {"edit", "readonly", "running", "review", "finished"}
-# pane, modes it applies in, label, key, action, shown in the footer
+class Shortcut(NamedTuple):
+    pane: str
+    modes: set[str]
+    label: str
+    key: str
+    action: str
+    in_footer: bool
+
+
 SHORTCUTS = [
-    ("workflows", EVERY_MODE, "new workflow", "ctrl+n", "new", True),
-    ("workflows", {"edit", "readonly"}, "run", "ctrl+r", "run", True),
-    ("workflows", {"edit", "readonly"}, "edit", "e", "edit_workflow", True),
-    ("workflows", {"edit", "readonly"}, "duplicate", "c", "duplicate_workflow", True),
-    ("workflows", {"edit"}, "ask ai", "g", "ask_ai", True),
-    ("workflows", {"edit", "readonly"}, "skills", "k", "skills", False),
-    ("workflows", {"edit"}, "inputs", "i", "inputs", False),
-    ("workflows", {"edit"}, "title", "t", "title", False),
-    ("workflows", {"edit"}, "save", "ctrl+s", "save", False),
-    ("workflows", {"edit", "readonly"}, "delete workflow", "x", "delete_workflow", True),
-    ("steps", {"edit"}, "edit step", "e", "edit", True),
-    ("steps", {"edit"}, "add script", "s", "add('script')", True),
-    ("steps", {"edit"}, "add agent", "a", "add('agent')", True),
-    ("steps", {"edit"}, "add review", "r", "add('review')", True),
-    ("steps", {"edit"}, "add files step", "f", "add('files')", False),
-    ("steps", {"edit"}, "duplicate step", "c", "duplicate", False),
-    ("steps", {"edit"}, "move step up", "u", "move(-1)", False),
-    ("steps", {"edit"}, "move step down", "m", "move(1)", False),
-    ("steps", {"edit"}, "delete step", "d", "delete", True),
-    ("run", {"review"}, "comment", "c", "comment", True),
-    ("run", {"finished"}, "open report", "o", "open_report", True),
-    ("run", {"finished"}, "run again", "ctrl+r", "run", True),
-    ("run", {"finished"}, "clear this run", "x", "back", True),
-    ("all", EVERY_MODE, "preferences", "ctrl+p", "preferences", False),
-    ("all", EVERY_MODE, "open the docs", "f1", "docs", False),
-    ("all", EVERY_MODE, "switch panel", "tab / ← →", "focus_next", True),
-    ("all", EVERY_MODE, "quit", "esc", "quit", True),
+    Shortcut("workflows", EVERY_MODE, "new workflow", "ctrl+n", "new", True),
+    Shortcut("workflows", {"edit", "readonly"}, "run", "ctrl+r", "run", True),
+    Shortcut("workflows", {"edit", "readonly"}, "edit", "e", "edit_workflow", True),
+    Shortcut("workflows", {"edit", "readonly"}, "duplicate", "c", "duplicate_workflow", True),
+    Shortcut("workflows", {"edit"}, "ask ai", "g", "ask_ai", True),
+    Shortcut("workflows", {"edit", "readonly"}, "skills", "k", "skills", False),
+    Shortcut("workflows", {"edit"}, "inputs", "i", "inputs", False),
+    Shortcut("workflows", {"edit"}, "title", "t", "title", False),
+    Shortcut("workflows", {"edit"}, "save", "ctrl+s", "save", False),
+    Shortcut("workflows", {"edit", "readonly"}, "delete workflow", "x", "delete_workflow", True),
+    Shortcut("steps", {"edit"}, "edit step", "e", "edit", True),
+    Shortcut("steps", {"edit"}, "add script", "s", "add('script')", True),
+    Shortcut("steps", {"edit"}, "add agent", "a", "add('agent')", True),
+    Shortcut("steps", {"edit"}, "add review", "r", "add('review')", True),
+    Shortcut("steps", {"edit"}, "add files step", "f", "add('files')", False),
+    Shortcut("steps", {"edit"}, "duplicate step", "c", "duplicate", False),
+    Shortcut("steps", {"edit"}, "move step up", "u", "move(-1)", False),
+    Shortcut("steps", {"edit"}, "move step down", "m", "move(1)", False),
+    Shortcut("steps", {"edit"}, "delete step", "d", "delete", True),
+    Shortcut("run", {"review"}, "comment", "c", "comment", True),
+    Shortcut("run", {"finished"}, "open report", "o", "open_report", True),
+    Shortcut("run", {"finished"}, "run again", "ctrl+r", "run", True),
+    Shortcut("run", {"finished"}, "clear this run", "x", "back", True),
+    Shortcut("all", EVERY_MODE, "preferences", "ctrl+p", "preferences", False),
+    Shortcut("all", EVERY_MODE, "open the docs", "f1", "docs", False),
+    Shortcut("all", EVERY_MODE, "switch panel", "tab / ← →", "focus_next", True),
+    Shortcut("all", EVERY_MODE, "quit", "esc", "quit", True),
 ]
 COMMENT_PLACEHOLDER = "comment, needed when sending back or rejecting · enter keeps it"
 RUN_STATES = {"review": "needs you", "running": "working", "finished": "finished"}
@@ -97,12 +104,9 @@ class Run:
     step: Step | None = None
     keys: dict[str, str] = field(default_factory=dict)
     payload: dict[str, Any] = field(default_factory=dict)
-    decision: tuple[str, str] | None = None
-    decided: threading.Event = field(default_factory=threading.Event)
     report_path: Path | None = None
     run_dir: Path | None = None
     preset: tuple[str, str] | None = None
-    leaving: bool = False
 
 
 class ChoiceScreen(ModalScreen[str | None]):
@@ -163,6 +167,13 @@ class ShortcutsScreen(ModalScreen[str | None]):
 
     def action_close(self) -> None:
         self.dismiss(None)
+
+
+def waiting_review(run_dir: Path) -> tuple[WorkflowDefinition, Step, dict[str, Any]]:
+    """For a run stopped at a review: its workflow, the review step, and the work to be reviewed."""
+    state = json.loads((run_dir / "state.json").read_text(encoding="utf-8"))
+    definition = WorkflowDefinition.model_validate(json.loads((run_dir / "workflow.wd.json").read_text(encoding="utf-8")))
+    return definition, definition.step(state["current"]), state["outputs"].get(state["previous"] or "", {})
 
 
 def find_workflows(root: Path) -> list[Path]:
@@ -261,28 +272,18 @@ class HomeApp(ForceApp[None]):
         if self.start_new is True and self.generator is not None:
             self._open_prompt(first_time=True)
 
-    def on_unmount(self) -> None:
-        self._leave_runs_waiting()
-
-    def _leave_runs_waiting(self) -> None:
-        for run in self.runs:
-            run.leaving = True
-            run.decided.set()
-
     def _restore_runs(self) -> None:
         for run_dir in waiting_runs(self.root / ".force" / "runs"):
             try:
                 manifest = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
-                state = json.loads((run_dir / "state.json").read_text(encoding="utf-8"))
-                definition = WorkflowDefinition.model_validate(json.loads((run_dir / "workflow.wd.json").read_text(encoding="utf-8")))
-                step = definition.step(state["current"])
+                definition, step, payload = waiting_review(run_dir)
                 events_so_far = read_events(run_dir / "audit.jsonl")
             except (OSError, ValueError, KeyError):
                 continue
             run = Run(title=definition.title or definition.name, path=Path(manifest["workflowFile"]), state="review", run_dir=run_dir)
             run.step = step
             run.keys = verdict_keys(step)
-            run.payload = state["outputs"].get(state["previous"] or "", {})
+            run.payload = payload
             run.log_lines = [Text.assemble((f"{name}: ", "dim"), str(value)) for name, value in manifest.get("input", {}).items()]
             run.log_lines.append(Text(f"\nstarted {manifest.get('startedAt', '')}, picked up where it stopped", style="dim"))
             for event in events_so_far:
@@ -291,7 +292,6 @@ class HomeApp(ForceApp[None]):
             run.log_lines.append(Text.assemble(("\n› ", "bold"), (step.name, "bold"), ("  human", "dim")))
             self.runs.append(run)
 
-    # ---- the two lists
 
     async def _list_workflows(self, select: Path | None) -> None:
         self.paths = find_workflows(self.root)
@@ -354,7 +354,6 @@ class HomeApp(ForceApp[None]):
         self._reset_comment()
         await self._refresh(None)
 
-    # ---- drawing
 
     async def _refresh(self, select_index: int | None) -> None:
         async with self.lock:
@@ -441,7 +440,6 @@ class HomeApp(ForceApp[None]):
             return
         flow.show(draft, select_index if select_index is not None else flow.index)
 
-    # ---- keys
 
     def _typing(self) -> bool:
         return isinstance(self.focused, (Input, TextArea)) or isinstance(self.screen, ModalScreen)
@@ -580,7 +578,6 @@ class HomeApp(ForceApp[None]):
 
         self.push_screen(ShortcutsScreen(entries), chosen)
 
-    # ---- editing
 
     def _selected(self) -> int | None:
         index = self.query_one("#flow", Picker).index
@@ -774,7 +771,6 @@ class HomeApp(ForceApp[None]):
             await self._changed(self._selected())
         self.notify(f"Saved to {self.path}")
 
-    # ---- the AI
 
     def action_ask_ai(self) -> None:
         if self.generator is not None and self.mode == "edit" and self.draft is not None:
@@ -852,7 +848,6 @@ class HomeApp(ForceApp[None]):
         if generation_number == self.generation_number and isinstance(self.screen, GeneratingScreen):
             self.screen.call_after_refresh(self.screen.show_failure, reason[:400])
 
-    # ---- running
 
     async def action_run(self) -> None:
         if self._typing() or self.mode in {"running", "review"}:
@@ -904,12 +899,10 @@ class HomeApp(ForceApp[None]):
     def _execute(self, run: Run, definition: Any, definition_hash: str, values: dict[str, Any], resume_from: Path | None = None) -> None:
         shared: dict[str, Any] = dict(
             simulate=False,
-            plain=True,
             reviewer=reviewer_name(self.settings),
-            theme="",
             model_override=str(self.settings["model"]),
             on_progress=lambda event, step, details: self.call_from_thread(self._progress, run, event, step, details),
-            ask_verdict=lambda step, payload: self._ask_from_thread(run, step, payload),
+            ask_verdict=lambda step, payload: self._decision_or_pause(run),
         )
         try:
             if resume_from is not None:
@@ -919,6 +912,7 @@ class HomeApp(ForceApp[None]):
                 run_dir = run_workflow(definition=definition, definition_hash=definition_hash, workflow_path=run.path,
                                        runs_dir=self.root / ".force" / "runs", workflow_input=values, **shared)
             if (run_dir / "state.json").exists():
+                self.call_from_thread(self._needs_review, run, run_dir)
                 return
             lookup = {
                 step.id: {"name": step.name, "description": step.description, "executor": step.executor}
@@ -954,22 +948,17 @@ class HomeApp(ForceApp[None]):
             run.log_lines.append(Text(f"  done, {', '.join(notes)}", style="dim"))
         await self._refresh(None)
 
-    def _ask_from_thread(self, run: Run, step: Step, payload: dict[str, Any]) -> tuple[str, str]:
-        if run.preset is not None:
-            decision, run.preset = run.preset, None
-            return decision
-        if run.leaving is True:
+    def _decision_or_pause(self, run: Run) -> tuple[str, str]:
+        """Hand the engine the decision just made, or stop the run at the review so it waits on disk."""
+        if run.preset is None:
             raise Paused
-        run.decided.clear()
-        run.decision = None
-        self.call_from_thread(self._needs_review, run, step, payload)
-        run.decided.wait()
-        if run.decision is None or run.leaving is True:
-            raise Paused
-        return run.decision
+        decision, run.preset = run.preset, None
+        return decision
 
-    async def _needs_review(self, run: Run, step: Step, payload: dict[str, Any]) -> None:
+    async def _needs_review(self, run: Run, run_dir: Path) -> None:
+        _, step, payload = waiting_review(run_dir)
         run.state = "review"
+        run.run_dir = run_dir
         run.step = step
         run.keys = verdict_keys(step)
         run.payload = payload
@@ -1003,9 +992,6 @@ class HomeApp(ForceApp[None]):
             run.preset = (verdict_name, comment)
             run_dir, run.run_dir = run.run_dir, None
             self._execute(run, None, "", {}, run_dir)
-        else:
-            run.decision = (verdict_name, comment)
-            run.decided.set()
 
     async def _finished(self, run: Run, report_path: Path | None, status: str) -> None:
         run.state = "finished"
@@ -1031,7 +1017,6 @@ class HomeApp(ForceApp[None]):
             self.query_one("#workflows").focus()
             await self._show(self.path)
 
-    # ---- preferences and leaving
 
     def action_preferences(self) -> None:
         if self._typing():
@@ -1084,7 +1069,6 @@ class HomeApp(ForceApp[None]):
         return folder
 
     def _leave(self) -> None:
-        self._leave_runs_waiting()
         self.exit(None)
 
     async def action_quit(self) -> None:

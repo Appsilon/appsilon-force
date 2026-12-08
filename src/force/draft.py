@@ -59,6 +59,7 @@ class DraftStep(BaseModel):
     script: str = ""
     send_back_to: str = ""
     accepted: list[str] = Field(default_factory=list)
+    timeout_minutes: int | None = None
     skills: list[str] = Field(default_factory=list)
     routes: list[DraftRoute] = Field(default_factory=list)
 
@@ -324,6 +325,8 @@ def to_workflow(draft: Draft) -> dict[str, Any]:
                 agent["outputSchema"] = output_schema(step.returns)
             if len(step.skills) > 0:
                 agent["skills"] = step.skills
+            if step.timeout_minutes is not None:
+                agent["timeoutMinutes"] = step.timeout_minutes
             steps.append({**base, "type": "creation", "executor": "agent", "autonomyLevel": "L4", "agent": agent})
             transitions += _leaving(step, step_id, next_id, id_of)
         else:
@@ -363,8 +366,9 @@ def to_workflow(draft: Draft) -> dict[str, Any]:
 def from_workflow(workflow: dict[str, Any], exact: bool = True) -> Draft | None:
     """Read a workflow back into a draft. Returns None when it holds something the designer cannot show.
 
-    With exact off, a workflow from elsewhere is accepted when nothing it does would be lost, even though
-    writing the draft back gives different ids and a review with the standard three choices.
+    With exact off, a workflow from elsewhere is accepted even though writing the draft back changes it:
+    ids are regenerated, a review gets the standard three choices, and a step's own model, upload limits
+    and anything else the designer has no field for are dropped. The importer reports those to the person.
     """
     listed = [step for step in workflow.get("steps", []) if step.get("type") != "terminal"]
     names = {step["id"]: step.get("name", step["id"]) for step in listed}
@@ -377,7 +381,8 @@ def from_workflow(workflow: dict[str, Any], exact: bool = True) -> Draft | None:
         approve = (step.get("verdicts") or {}).get("approve", {}).get("target", following)
         routes = [DraftRoute(when=transition["when"], to=names.get(transition["to"], "")) for transition in leaving if transition.get("when")]
         decided_by_person = len(step.get("verdicts") or {}) > 0
-        fallback = approve if decided_by_person else next((transition["to"] for transition in leaving if not transition.get("when")), approve)
+        first_unconditional = next((transition["to"] for transition in leaving if not transition.get("when")), approve)
+        fallback = approve if decided_by_person else first_unconditional
         if fallback != following:
             routes.append(DraftRoute(to=names.get(fallback, "")))
         common = {"name": step.get("name", step["id"]), "description": step.get("description", ""), "routes": routes}
@@ -385,7 +390,9 @@ def from_workflow(workflow: dict[str, Any], exact: bool = True) -> Draft | None:
         agent = step.get("agent") or {}
         verdicts = step.get("verdicts") or {}
         upload = (step.get("ui") or {}).get("component") == "file-upload" and len(verdicts) == 0
-        review_names = set(verdicts) == {"approve", "revise", "reject"} or (exact is False and "approve" in verdicts and set(verdicts) <= {"approve", "revise", "reject"})
+        standard_choices = {"approve", "revise", "reject"}
+        is_standard_review = set(verdicts) == standard_choices
+        is_review_with_fewer_choices = exact is False and "approve" in verdicts and set(verdicts) <= standard_choices
         if step.get("executor") == "human" and upload:
             accepted = [str(kind) for kind in (step["ui"].get("config") or {}).get("acceptedTypes", []) if str(kind).startswith(".")]
             steps.append(DraftStep(kind="files", accepted=accepted, **common))
@@ -401,8 +408,9 @@ def from_workflow(workflow: dict[str, Any], exact: bool = True) -> Draft | None:
             if agent.get("outputSchema") is not None and output_schema(returns) != agent["outputSchema"]:
                 return None
             steps.append(DraftStep(kind="agent", prompt=REVISE_NOTE_PATTERN.sub("", agent["prompt"]), returns=returns,
-                                   skills=[entry for entry in agent.get("skills", []) if isinstance(entry, str)], **common))
-        elif step.get("executor") == "human" and review_names:
+                                   skills=[entry for entry in agent.get("skills", []) if isinstance(entry, str)],
+                                   timeout_minutes=agent.get("timeoutMinutes"), **common))
+        elif step.get("executor") == "human" and (is_standard_review or is_review_with_fewer_choices):
             steps.append(DraftStep(kind="review", send_back_to=names.get(verdicts.get("revise", {}).get("target", ""), ""), **common))
         else:
             return None

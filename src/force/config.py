@@ -3,7 +3,6 @@ from __future__ import annotations
 import getpass
 import json
 import os
-import shutil
 import subprocess
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
@@ -95,15 +94,6 @@ def save_config(config: dict[str, Any]) -> None:
     config_path.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
 
 
-def backup_config() -> Path | None:
-    config_path = get_config_path()
-    if not config_path.exists():
-        return None
-    backup_path = get_backup_path()
-    shutil.copy2(config_path, backup_path)
-    return backup_path
-
-
 def needs_setup(config: dict[str, Any]) -> bool:
     return config.get("setup_complete") is not True
 
@@ -113,11 +103,6 @@ def upgraded_from(config: dict[str, Any]) -> str | None:
         return None
     stored_version = config.get("app_version", "0.0.0")
     return stored_version if stored_version != get_app_version() else None
-
-
-def missing_settings(config: dict[str, Any]) -> list[str]:
-    stored = config.get("settings", {})
-    return [name for name in DEFAULT_SETTINGS if name not in stored]
 
 
 def get_settings(config: dict[str, Any]) -> dict[str, Any]:

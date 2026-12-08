@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import os
 import sys
 from pathlib import Path
@@ -51,20 +50,11 @@ def test_older_version_is_detected(config_dir: Path) -> None:
     assert config.upgraded_from(old) == "0.0.1"
 
 
-def test_new_settings_are_listed_and_defaults_fill_in(config_dir: Path) -> None:
+def test_defaults_fill_in_settings_an_older_version_did_not_have(config_dir: Path) -> None:
     old = {"app_version": "0.0.1", "setup_complete": True, "settings": {"theme": "light"}}
-    assert "open_report" in config.missing_settings(old)
-    assert "theme" not in config.missing_settings(old)
     merged = config.get_settings(old)
     assert merged["theme"] == "light"
     assert merged["open_report"] is True
-
-
-def test_backup_copies_the_settings_file(config_dir: Path) -> None:
-    config.save_config({"setup_complete": True})
-    backup_path = config.backup_config()
-    assert backup_path is not None
-    assert json.loads(backup_path.read_text(encoding="utf-8")) == {"setup_complete": True}
 
 
 def test_saved_key_is_private_and_applied(config_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:

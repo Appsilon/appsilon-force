@@ -16,6 +16,7 @@ from force.audit import read_events, verify_chain
 from force.brand import GREEN, print_banner
 from force.config import (
     apply_credentials,
+    default_reviewer_name,
     get_app_version,
     get_backup_path,
     get_config_path,
@@ -35,7 +36,6 @@ from force.importer import ADDED, MANUAL, REDUCED, RUNS, import_workflow, report
 from force.executors import _model_key_is_available as model_key_is_available
 from force.new import write_workflow
 from force.report import write_report
-from force.wizard import run_setup, run_upgrade
 
 app = typer.Typer(
     add_completion=False,
@@ -64,17 +64,25 @@ def _startup(
     if context.invoked_subcommand is None and not _is_interactive():
         typer.echo(context.get_help())
         raise typer.Exit()
-    if context.invoked_subcommand in ("setup", "reset") or not _is_interactive():
+    if context.invoked_subcommand in ("settings", "reset") or not _is_interactive():
         return
     config = load_config()
     if needs_setup(config):
-        save_config(run_setup(console, config))
-    else:
-        previous_version = upgraded_from(config)
-        if previous_version is not None:
-            save_config(run_upgrade(console, config, previous_version))
+        _first_run(config)
+    elif upgraded_from(config) is not None:
+        save_config({**config, "app_version": get_app_version()})
     if context.invoked_subcommand is None:
         _open_home()
+
+
+def _first_run(config: dict[str, Any]) -> None:
+    """Open the preferences screen once, so a new person picks a name and model before anything runs."""
+    from force.preferences import PreferencesApp, save_preferences
+
+    console.print("Welcome to Force. Choose your settings to begin; you can change them later with [bold]force settings[/bold].")
+    starting = {**get_settings(config), "reviewer_name": get_settings(config)["reviewer_name"] or default_reviewer_name()}
+    outcome = PreferencesApp(starting).run()
+    save_preferences(outcome if outcome is not None else {"settings": starting, "api_key": None})
 
 
 def _open_home(start_new: bool = False, prompt: str = "", folder: Optional[Path] = None, manual: bool = False) -> None:
@@ -131,12 +139,6 @@ def _print_progress(event: str, step: Step, details: dict[str, Any]) -> None:
     if verdict is not None:
         notes.append(f"decision: {verdict}")
     console.print(f"  [{GREEN}]done[/{GREEN}] [dim]{', '.join(notes)}[/dim]")
-
-
-@app.command()
-def setup() -> None:
-    """Run the welcome setup again."""
-    save_config(run_setup(console, load_config()))
 
 
 @app.command()
@@ -273,7 +275,7 @@ def reset(
             shutil.rmtree(target)
         else:
             target.unlink()
-    console.print(f"[{GREEN}]Reset.[/{GREEN}] The next command starts with the welcome setup.")
+    console.print(f"[{GREEN}]Reset.[/{GREEN}] The next command opens the preferences screen.")
 
 
 @app.command()
@@ -419,7 +421,7 @@ def run(
     input_file: Optional[Path] = typer.Option(None, "--input", help="JSON file passed to the run as its input"),
     assignments: Optional[list[str]] = typer.Option(None, "--set", help="One input as name=value (repeatable)"),
     simulate: bool = typer.Option(False, "--simulate", help="Use prepared agent output and call no model"),
-    plain: bool = typer.Option(False, "--plain", help="Review with plain prompts, not the full-screen review"),
+    plain: bool = typer.Option(False, "--plain", help="Ask for inputs with plain prompts, not the form"),
     runs_dir: Path = typer.Option(Path(".force/runs"), "--runs-dir", help="Where run folders are written"),
     open_report: Optional[bool] = typer.Option(None, "--open/--no-open", help="Open the audit report when done"),
 ) -> None:
@@ -462,9 +464,7 @@ def run(
         runs_dir=runs_dir,
         workflow_input=workflow_input,
         simulate=simulate,
-        plain=plain,
         reviewer=reviewer_name(current),
-        theme=str(current["theme"]),
         model_override=str(current["model"]),
         on_progress=_print_progress,
     )

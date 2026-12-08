@@ -24,9 +24,7 @@ ProgressCallback = Callable[[str, Step, dict[str, Any]], None]
 @dataclass
 class RunOptions:
     simulate: bool
-    plain: bool
     reviewer: str
-    theme: str
     model_override: str
     on_progress: ProgressCallback
     ask_verdict: Any = None
@@ -53,9 +51,7 @@ def run_workflow(
     runs_dir: Path,
     workflow_input: dict[str, Any],
     simulate: bool,
-    plain: bool,
     reviewer: str,
-    theme: str,
     model_override: str,
     on_progress: ProgressCallback,
     ask_verdict: Any = None,
@@ -90,27 +86,25 @@ def run_workflow(
     audit = AuditTrail(run_dir / "audit.jsonl")
     audit.append("run.started", data={"workflowSha256": definition_hash, "runBy": reviewer})
     state = {"current": definition.steps[0].id, "previous": None, "outputs": {}, "visits": {}, "pending": False}
-    options = RunOptions(simulate, plain, reviewer, theme, model_override, on_progress, ask_verdict)
+    options = RunOptions(simulate, reviewer, model_override, on_progress, ask_verdict)
     return _drive(run_dir, definition, workflow_path, workflow_input, manifest, audit, state, options)
 
 
 def resume_workflow(
     run_dir: Path,
     simulate: bool,
-    plain: bool,
     reviewer: str,
-    theme: str,
     model_override: str,
     on_progress: ProgressCallback,
     ask_verdict: Any = None,
 ) -> Path:
-    """Carry on a run that was left waiting at a human step."""
+    """Carry on a run left waiting at a human step. Nothing already done is run again, and the same audit trail is added to."""
     manifest = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
     state = json.loads((run_dir / "state.json").read_text(encoding="utf-8"))
     definition = WorkflowDefinition.model_validate(json.loads((run_dir / "workflow.wd.json").read_text(encoding="utf-8")))
     audit = AuditTrail(run_dir / "audit.jsonl")
     audit.append("run.resumed", state["current"], {"resumedBy": reviewer})
-    options = RunOptions(simulate, plain, reviewer, theme, model_override, on_progress, ask_verdict)
+    options = RunOptions(simulate, reviewer, model_override, on_progress, ask_verdict)
     return _drive(run_dir, definition, Path(manifest["workflowFile"]), manifest["input"], manifest, audit, state, options)
 
 
@@ -176,9 +170,7 @@ def _drive(
             inputs=inputs,
             reviewed_step_id=previous_step_id,
             simulate=options.simulate,
-            plain=options.plain,
             reviewer=options.reviewer,
-            theme=options.theme,
             model_override=options.model_override,
             ask_verdict=options.ask_verdict,
             env=workflow_env(definition.env),

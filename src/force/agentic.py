@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
-from force.config import get_config_dir, load_config
+from force.config import get_config_dir
 from force.definition import Step
 from force.environments import Environment, SkillSetupError, read_environment
 
@@ -123,8 +123,8 @@ def workflow_env(declared: dict[str, str]) -> dict[str, str]:
 
 
 def stand_ins() -> dict[str, Path]:
-    """Paths a skill names that live somewhere else on this machine, from the settings file and FORCE_PATHS (/opt/tool=/real/place)."""
-    named = {str(key): str(value) for key, value in dict(load_config().get("paths", {})).items()}
+    """Paths a skill names that live somewhere else on this machine, given as FORCE_PATHS (/opt/tool=/real/place)."""
+    named: dict[str, str] = {}
     for pair in os.environ.get("FORCE_PATHS", "").split(os.pathsep):
         wanted, _, real = pair.partition("=")
         if wanted != "" and real != "":
@@ -133,7 +133,7 @@ def stand_ins() -> dict[str, Path]:
 
 
 @dataclass
-class Sandbox:
+class Workspace:
     """Where an agent step's commands run: a work folder inside the run, on this machine."""
 
     step_dir: Path
@@ -235,19 +235,19 @@ def _http(arguments: dict[str, Any], env: dict[str, str]) -> tuple[str, str]:
         return "failed", str(error)
 
 
-def _use(name: str, arguments: dict[str, Any], sandbox: Sandbox) -> tuple[str, dict[str, Any]]:
+def _use(name: str, arguments: dict[str, Any], workspace: Workspace) -> tuple[str, dict[str, Any]]:
     """Carry out one tool call. Returns what the model is told, and the line kept in the audit trail."""
     started = time.monotonic()
     if name == "run_command":
-        code, output = sandbox.run(str(arguments["command"]), int(arguments.get("timeout_seconds") or 600))
+        code, output = workspace.run(str(arguments["command"]), int(arguments.get("timeout_seconds") or 600))
         told, record = f"exit code {code}\n{output}", {"did": str(arguments["command"]), "outcome": f"exit {code}"}
     elif name == "read_file":
-        told, record = sandbox.read(str(arguments["path"])), {"did": f"read {arguments['path']}", "outcome": "ok"}
+        told, record = workspace.read(str(arguments["path"])), {"did": f"read {arguments['path']}", "outcome": "ok"}
     elif name == "write_file":
-        sandbox.write(str(arguments["path"]), str(arguments["content"]))
+        workspace.write(str(arguments["path"]), str(arguments["content"]))
         told, record = "written", {"did": f"wrote {arguments['path']}", "outcome": "ok"}
     elif name == "http_request":
-        status, body = _http(arguments, sandbox.env)
+        status, body = _http(arguments, workspace.env)
         told = f"status {status}\n{body}"
         record = {"did": f"{str(arguments.get('method', 'GET')).upper()} {arguments['url']}", "outcome": f"status {status}"}
     else:
@@ -275,12 +275,12 @@ def run_with_tools(
             raise AgentStop(
                 f"{step.id}: the {environment.skill} skill needs its tools installed first. Run: force skills install {environment.skill}"
             )
-    sandbox = Sandbox(step_dir, uploads, env, environments)
+    workspace = Workspace(step_dir, uploads, env, environments)
     on_action("working on this machine" + (f", with skill{'s' if len(skills) != 1 else ''} {', '.join(skill.name for skill in skills)}" if skills else ""))
     system = (
         "You carry out one step of a workflow by using the tools you are given. A person reviews your work afterwards, "
         "so report only what the tools actually produced and never invent a result.\n\n"
-        f"{sandbox.paths_note()}\n\n"
+        f"{workspace.paths_note()}\n\n"
         "When the work is done, make sure the step's result is a JSON object in result.json in the output folder, "
         "then reply with a short plain summary and stop calling tools."
     )
@@ -310,7 +310,7 @@ def run_with_tools(
         for call in calls:
             try:
                 arguments = json.loads(call.function.arguments or "{}")
-                told, record = _use(call.function.name, arguments, sandbox)
+                told, record = _use(call.function.name, arguments, workspace)
             except (ValueError, KeyError, OSError, subprocess.SubprocessError) as error:
                 told, record = f"That call failed: {error}", {"tool": call.function.name, "did": "call failed", "outcome": str(error)[:200], "seconds": 0}
             actions.append(record)

@@ -308,6 +308,13 @@ def write_example(example: Example, folder: Path) -> Path:
     return write_workflow(folder, workflow)
 
 
+def _rule_text(step: DraftStep, route: Any) -> str:
+    if route.when != "":
+        return f"when `{route.when}` → {route.to}"
+    has_condition = any(other.when != "" for other in step.routes)
+    return f"otherwise → {route.to}" if has_condition else f"→ {route.to}"
+
+
 def gallery_markdown() -> str:
     """The examples as a section of the guide, written from the same workflows 'force example' copies out."""
     parts = [
@@ -330,7 +337,7 @@ def gallery_markdown() -> str:
         rows = ["| | Step | Kind | What it does | Where next |", "|---|---|---|---|---|"]
         for position, step in enumerate(draft.steps, start=1):
             following = draft.steps[position].name if position < len(draft.steps) else "done"
-            rules = [f"when `{route.when}` → {route.to}" if route.when != "" else f"otherwise → {route.to}" if any(other.when != "" for other in step.routes) else f"→ {route.to}" for route in step.routes]
+            rules = [_rule_text(step, route) for route in step.routes]
             if step.kind == "review":
                 rules = [f"approve {rules[0] if len(rules) > 0 else '→ ' + following}", f"send back → {step.send_back_to}"]
             rows.append(f"| {position} | {step.name} | {KIND_LABELS[step.kind]} | {step.description} | {' · '.join(rules) or '→ ' + following} |")

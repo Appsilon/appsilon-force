@@ -106,10 +106,7 @@ class Picker(VerticalScroll):
         fill = variables.get("pick" if self.active else "pick-quiet", "#333333")
         drawn = Text()
         self.rows = []
-        chosen_row = 0
         for position, item in enumerate(self.items):
-            if position == self.index:
-                chosen_row = len(self.rows)
             for row in self._block(item, width, fill if position == self.index else None):
                 drawn.append_text(row)
                 drawn.append("\n")

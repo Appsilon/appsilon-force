@@ -45,15 +45,15 @@ The example reads a small synthetic adverse event listing, summarises it by CTCA
 
 ## First run and settings
 
-The first time you run `force` in a terminal it asks four things: your name for the audit trail, light or dark theme, which model agent steps should use (picked from a numbered list of providers and then models), and whether to open the report after each run. `force settings` opens a preferences screen where you can change any of them, including the model and its key; `force setup` asks the questions again from the start.
+The first time you run `force` in a terminal it opens the preferences screen: your name for the audit trail, light or dark theme, which model agent steps should use and its key, and whether to open the report after each run. Save with `ctrl+s`. `force settings` opens the same screen whenever you want to change something, and `force settings --show` prints the settings.
 
-Settings live in `~/.config/force/settings.json` (or `$XDG_CONFIG_HOME/force`, or wherever `FORCE_CONFIG_DIR` points). The file records the Force version that wrote it. After an upgrade, Force greets you, keeps your settings, backs the file up if the new version adds settings, and asks only for the new ones.
+Settings live in `~/.config/force/settings.json` (or `$XDG_CONFIG_HOME/force`, or wherever `FORCE_CONFIG_DIR` points). After an upgrade your settings are kept, and anything new takes its default until you change it.
 
-Force never runs the setup when it is not attached to a terminal, so scripts and pipes use the defaults.
+Force never opens the preferences screen when it is not attached to a terminal, so scripts and pipes use the defaults.
 
 ## Models
 
-The agent step calls a model through LiteLLM. Pick a provider and model in `force setup`; if that provider has no key yet, setup asks for one (hidden as you type) and saves it to `~/.config/force/credentials.json`, readable only by you. A key already set in your shell, such as `OPENROUTER_API_KEY`, is used first. Setting `FORCE_MODEL` overrides the model for one run.
+The agent step calls a model through LiteLLM. Pick a provider and model in `force settings`; if that provider has no key yet, type one there (hidden as you type) and it is saved to `~/.config/force/credentials.json`, readable only by you. A key already set in your shell, such as `OPENROUTER_API_KEY`, is used first. Setting `FORCE_MODEL` overrides the model for one run.
 
 Saved keys are passed to agent steps only. Script steps never see them.
 
@@ -66,7 +66,6 @@ With no key set, or with `--simulate`, the agent step uses the prepared output i
 | `force` | Opens the home screen: pick, create, edit and run workflows |
 | `force new [folder]` | Opens the home screen on a new workflow: describe it for the AI to draw, or build it by hand (`--manual`, `--prompt`) |
 | `force import <file>` | Converts a Mediforce workflow so it runs on Force, and reports what changed |
-| `force setup` | Runs the welcome setup again |
 | `force settings` | Opens the preferences screen (`--show` prints them instead) |
 | `force reset` | Deletes your settings and past runs so Force starts fresh (`--keep-runs`, `--yes`) |
 | `force docs` | Opens this guide in your browser |
@@ -74,7 +73,7 @@ With no key set, or with `--simulate`, the agent step uses the prepared output i
 | `force skills` | Lists the skills Force can find and whether their tools are installed (`--workflow <file>`) |
 | `force skills install [name]` | Downloads and installs the tools a skill needs, after asking (`--yes`) |
 | `force validate <file>` | Checks that a workflow file can run on Force |
-| `force run <file>` | Runs it, stopping at each review, and writes the report |
+| `force run <file>` | Runs it in the terminal, asking for each review decision as a typed answer, and writes the report |
 | `force verify <run-folder>` | Checks that the audit trail has not been altered |
 | `force report <run-folder>` | Rebuilds the HTML report |
 
@@ -234,7 +233,7 @@ Environments are kept in `~/.cache/force/envs` (or `$XDG_CACHE_HOME/force`, or w
 
 This keeps tools apart, not behaviour: a skill's commands still run as you. Installing a skill's tools also downloads and runs code from the source it names, so only install skills you trust.
 
-If you already have a tool installed, you can point Force at it instead: set `FORCE_PATHS="/opt/core=/path/to/the/tool"` when you run, or add `"paths": {"/opt/core": "/path/to/the/tool"}` to Force's settings file.
+If you already have a tool installed, you can point Force at it instead by setting `FORCE_PATHS="/opt/core=/path/to/the/tool"` when you run.
 
 ## Isolation model
 
