@@ -206,7 +206,7 @@ def folders(context: typer.Context) -> None:
     from force.app import find_workflows
 
     for position, (name, place) in enumerate(get_folders(load_config()).items()):
-        state = f"{len(find_workflows(place))} workflows" if place.is_dir() else "missing"
+        state = f"{len(find_workflows(place))} workflows" if place.is_dir() else "not created yet" if position == 0 else "missing"
         console.print(f"[bold]{name}[/bold]  {place}  [dim]{state}{', your Force folder' if position == 0 else ''}[/dim]")
 
 
