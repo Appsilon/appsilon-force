@@ -96,7 +96,9 @@ Press `ctrl+n` on the home screen, or run `force new`.
 
 - **Start from an example:** the same screen lists the bundled examples. Tab to the list, pick one and press Enter, and Force copies it into your folder with its sample data. You can also just ask, for example "load the lab value example".
 - **Describe it:** if a model and key are set, it asks what you want in plain words. The AI draws the workflow, shows its steps, and writes a short summary under the title of what it made (or, after `g`, what it changed). The summary stays until you edit the workflow yourself. From there you can save it, press `g` to ask the AI to change it, or edit any step yourself.
-- **Build it by hand:** `force new --manual`, or choosing "build it by hand" at the prompt, starts empty. Add script, agent and review steps, then edit, reorder or delete them. Every action is one key; press `?` to see them.
+- **Build it by hand:** `force new --manual`, or choosing "build it by hand" at the prompt, starts empty. Add script, agent and review steps, then edit, reorder or delete them. A fourth kind, a files step (`f`), asks for files or a folder when a run starts and copies them into the run, for work done on files you hand over. Every action is one key; press `?` to see them.
+
+![The create screen, with the examples to start from](screenshots/create.svg)
 
 ![Editing a step](screenshots/step-form.svg)
 
@@ -172,6 +174,8 @@ To use one, name it on the step: in the step form's "skills" box, which lists th
 Force only reads the other tools' folders; it never changes them. A skill found there is used only by a step that names it, so your personal skills are never handed to a step you did not choose them for. A skill written for another tool may rely on features Force does not have; Force uses its instructions and nothing more.
 
 On the home screen, press `k` on the workflow list to see every skill Force found: where it came from, what it tells the agent, the `force.toml` that says what its tools are, and whether they are installed. `i` there installs a skill's tools after showing you what will be downloaded. The AI designer is told which skills exist and gives one to a step when your description calls for it; it never writes a `force.toml`.
+
+![The skills view: a skill's instructions, what its tools are, and whether they are installed](screenshots/skills.svg)
 
 ```
 my-workflow/
@@ -258,16 +262,6 @@ Force has no sandbox, by design. It runs your workflows the way you would run th
 
 Two things differ by system. Agent commands are run with `bash`, so on Windows they need Git Bash or WSL. Saved model keys are kept in a file only you can read on macOS and Linux; on Windows the file relies on your user profile's own protection.
 
-## Running a Mediforce workflow as it is
-
-`force run` takes a Mediforce workflow file directly when its steps are ones Force has: script, agent and human review steps, plus a human file-upload step.
-
-- **File upload:** Force asks for the files when the run starts, as a folder or as file paths. It copies them into the run and records each file's hash. If a reviewer sends the run back to the upload step, Force reads the same place again, so correct the files there first.
-- **An agent step that names a registered agent** (`agentId`): Force has no agent registry, so it gives the step every skill it finds beside the workflow, including a `skills/` folder one level up, which is where a Mediforce app keeps them.
-- **The step's container image is ignored:** commands run on your machine, so the tools must be installed there.
-
-Anything else, such as forms or cowork sessions, still needs `force import`.
-
 ## What an agent step must return
 
 An agent step can list the fields its reply must have, as `agent.outputSchema` in the workflow file. This is the same field Mediforce uses. In the designer, an agent step's form has a "What it must return" box, one field per line as `name (type): what it is`, and the AI fills it in when it draws a workflow.
@@ -276,16 +270,31 @@ Force checks every agent reply before the run continues: the listed fields must 
 
 ## Bringing a workflow from Mediforce
 
-`force import` reads a Mediforce workflow file and writes one Force can run, plus a report beside it. Each step lands in one of four groups:
+`force import` reads a Mediforce workflow file and writes a folder Force can run: the workflow, its skills, and a report of what changed.
 
-- **Runs as is:** review steps, inline scripts, and commands that need no container.
-- **Runs with less:** agent steps keep their prompt, model and skills but lose tool servers and their container image. Put each skill's folder in `skills/` beside the workflow.
-- **Becomes a manual step:** forms, routing decisions, cowork sessions, built-in actions and container-bound scripts turn into a step where you do the work outside Force and then choose how to continue.
+```bash
+force import path/to/workflow.wd.json
+```
+
+Keep the workflow's skills in a `skills/` folder beside the file, or one level up, which is where a Mediforce app keeps them. Force copies them into the new folder and tells you whether their tools are installed, with the command to install them if not.
+
+When nothing would be lost, the result opens in the designer like a workflow made in Force, so you can edit it. Each step lands in one of four groups:
+
+- **Runs as is:** file-upload steps, review steps, inline scripts, commands that need no container, and agent steps, which keep their prompt and skills. A step that uses a registered agent gets the skills found beside the file.
+- **Runs with less:** an agent step loses tool servers and its container image. Its commands run on your machine, so its skill's tools must be installed here.
+- **Becomes a manual step:** forms, routing decisions, cowork sessions, built-in actions and container-bound scripts turn into a step where you do the work outside Force and then choose how to continue. A workflow with one of these runs, but is not editable in the designer.
 - **Added by Force:** where Mediforce reviews an agent's work implicitly, Force adds that review as its own step.
+
+What changes on the way in:
+
+- **Uploads:** Force asks for the files, as a folder or file paths, when the run starts. Sending a run back to the upload step reads the same place again, so correct the files there first.
+- **Reviews:** a review that had only approve and send back gains a Reject choice.
+- **Environment:** variables the workflow passes to its commands are kept and filled from your shell. Model settings are left out, because Force uses the model and key in your settings.
+- **Roles:** dropped. Whoever runs Force is the reviewer.
 
 The import also prints, and saves in the report:
 
-- **Warnings:** agent steps that have no model key to run with, and any fan-out. Force does not support fan-out; where Mediforce starts several steps at once, Force follows only the first.
+- **Warnings:** agent steps that have no model key to run with, a registered agent whose skills were not found, and any fan-out. Force does not support fan-out; where Mediforce starts several steps at once, Force follows only the first.
 - **A migration guide:** numbered instructions for each container-bound script (how to make it run locally) and each form (how to pass its fields with `--input`). For forms it also writes an example input file to fill in.
 
-Force reads Mediforce's `when` conditions on transitions and its inline scripts (Python, Bash, JavaScript, R) directly.
+Force reads Mediforce's `when` conditions on transitions and its inline scripts (Python, Bash, JavaScript, R) directly. `force run` also accepts a Mediforce workflow file without importing it when all its steps are ones Force has, but it is then run-only on the home screen.

@@ -23,6 +23,30 @@ CHROME = [
 ]
 
 
+SAMPLE_SKILL = """---
+name: cdisc-core
+description: Validate SDTM datasets against CDISC conformance rules with the CDISC CORE rules engine, and report its findings.
+---
+
+# CDISC CORE
+
+Validation is done by the CDISC CORE rules engine and nothing else. Run it, read its report, and write what it found.
+
+```bash
+cd /opt/core
+python core.py validate -s sdtmig -v 3-4 -d <folder of datasets> -o /output/core-report -of JSON
+```
+"""
+SAMPLE_TOOLS = """python = "3.12"
+requirements = "requirements.txt"
+stands_in_for = "/opt/core"
+
+[source]
+git = "https://github.com/verisianHQ/cdisc-rules-engine"
+ref = "v1.0.0"
+"""
+
+
 async def capture(root: Path) -> Path | None:
     from force.app import HomeApp
     from force.examples import EXAMPLES
@@ -60,6 +84,20 @@ async def capture(root: Path) -> Path | None:
         await pilot.pause()
         app.save_screenshot("step-form.svg", path=str(OUT))
 
+    app = HomeApp(root=root, generator=lambda request, previous: None, theme_name="light", start_new=True)  # type: ignore[arg-type, return-value]
+    app.title = "force"
+    async with app.run_test(size=SIZE) as pilot:
+        await pilot.pause()
+        await pilot.press("tab", "down")
+        await pilot.pause()
+        app.save_screenshot("create.svg", path=str(OUT))
+        await pilot.press("escape")
+        await pilot.pause()
+        app.query_one("#workflows").focus()
+        await pilot.press("k")
+        await pilot.pause(0.5)
+        app.save_screenshot("skills.svg", path=str(OUT))
+
     app = app_for()
     report: Path | None = None
     async with app.run_test(size=SIZE) as pilot:
@@ -89,6 +127,12 @@ def main() -> None:
         os.environ["FORCE_CONFIG_DIR"] = str(Path(folder) / "config")
         (Path(folder) / "config").mkdir()
         (Path(folder) / "config" / "settings.json").write_text('{"setup_complete": true, "settings": {"reviewer_name": "A. Reviewer", "open_report": false}}')
+        os.environ["HOME"] = folder
+        os.environ["FORCE_CACHE_DIR"] = str(Path(folder) / "cache")
+        skill = root / "skills" / "cdisc-core"
+        skill.mkdir(parents=True)
+        (skill / "SKILL.md").write_text(SAMPLE_SKILL, encoding="utf-8")
+        (skill / "force.toml").write_text(SAMPLE_TOOLS, encoding="utf-8")
         for number, example in enumerate(EXAMPLES, start=1):
             write_example(example, root / f"{number}-{example.slug}")
         report = asyncio.run(capture(root))

@@ -26,7 +26,7 @@ result = {
 (output_dir / "result.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
 '''
 
-KIND_LABELS = {"script": "Script", "agent": "Agent", "review": "Review"}
+KIND_LABELS = {"files": "Files", "script": "Script", "agent": "Agent", "review": "Review"}
 RESERVED_IDS = {"done", "rejected"}
 REVISE_NOTE = " If steps['{review}'] holds a reviewer comment, revise your work to address it."
 REVISE_NOTE_PATTERN = re.compile(r" If steps\['[^']+'\] holds a reviewer comment, revise your work to address it\.$")
@@ -51,13 +51,14 @@ class DraftRoute(BaseModel):
 
 
 class DraftStep(BaseModel):
-    kind: Literal["script", "agent", "review"]
+    kind: Literal["files", "script", "agent", "review"]
     name: str
     description: str = ""
     prompt: str = ""
     returns: list[DraftReturn] = Field(default_factory=list)
     script: str = ""
     send_back_to: str = ""
+    accepted: list[str] = Field(default_factory=list)
     skills: list[str] = Field(default_factory=list)
     routes: list[DraftRoute] = Field(default_factory=list)
 
@@ -73,6 +74,7 @@ class Draft(BaseModel):
     description: str = ""
     summary: str = ""
     example: str = ""
+    env: dict[str, str] = Field(default_factory=dict)
     inputs: list[DraftInput] = Field(default_factory=list)
     steps: list[DraftStep] = Field(default_factory=list)
 
@@ -303,7 +305,13 @@ def to_workflow(draft: Draft) -> dict[str, Any]:
         if step.description.strip() != "":
             base["description"] = step.description
 
-        if step.kind == "script":
+        if step.kind == "files":
+            config: dict[str, Any] = {"minFiles": 1}
+            if len(step.accepted) > 0:
+                config["acceptedTypes"] = step.accepted
+            steps.append({**base, "type": "creation", "executor": "human", "ui": {"component": "file-upload", "config": config}})
+            transitions += _leaving(step, step_id, next_id, id_of)
+        elif step.kind == "script":
             steps.append({**base, "type": "creation", "executor": "script",
                           "script": {"inlineScript": step.script, "runtime": "python"}})
             transitions += _leaving(step, step_id, next_id, id_of)
@@ -345,13 +353,19 @@ def to_workflow(draft: Draft) -> dict[str, Any]:
             {"name": entry.name, "type": "string", "required": entry.required, "description": entry.description}
             for entry in draft.inputs
         ]
+    if len(draft.env) > 0:
+        workflow["env"] = draft.env
     workflow["steps"] = steps
     workflow["transitions"] = transitions
     return workflow
 
 
-def from_workflow(workflow: dict[str, Any]) -> Draft | None:
-    """Read a workflow back into a draft. Returns None when it holds something the designer cannot show."""
+def from_workflow(workflow: dict[str, Any], exact: bool = True) -> Draft | None:
+    """Read a workflow back into a draft. Returns None when it holds something the designer cannot show.
+
+    With exact off, a workflow from elsewhere is accepted when nothing it does would be lost, even though
+    writing the draft back gives different ids and a review with the standard three choices.
+    """
     listed = [step for step in workflow.get("steps", []) if step.get("type") != "terminal"]
     names = {step["id"]: step.get("name", step["id"]) for step in listed}
     names["done"] = "done"
@@ -362,14 +376,20 @@ def from_workflow(workflow: dict[str, Any]) -> Draft | None:
         leaving = [transition for transition in workflow.get("transitions", []) if transition.get("from") == step["id"]]
         approve = (step.get("verdicts") or {}).get("approve", {}).get("target", following)
         routes = [DraftRoute(when=transition["when"], to=names.get(transition["to"], "")) for transition in leaving if transition.get("when")]
-        fallback = next((transition["to"] for transition in leaving if not transition.get("when")), approve)
+        decided_by_person = len(step.get("verdicts") or {}) > 0
+        fallback = approve if decided_by_person else next((transition["to"] for transition in leaving if not transition.get("when")), approve)
         if fallback != following:
             routes.append(DraftRoute(to=names.get(fallback, "")))
         common = {"name": step.get("name", step["id"]), "description": step.get("description", ""), "routes": routes}
         script = step.get("script") or {}
         agent = step.get("agent") or {}
         verdicts = step.get("verdicts") or {}
-        if step.get("executor") == "script" and script.get("runtime") == "python" and "inlineScript" in script:
+        upload = (step.get("ui") or {}).get("component") == "file-upload" and len(verdicts) == 0
+        review_names = set(verdicts) == {"approve", "revise", "reject"} or (exact is False and "approve" in verdicts and set(verdicts) <= {"approve", "revise", "reject"})
+        if step.get("executor") == "human" and upload:
+            accepted = [str(kind) for kind in (step["ui"].get("config") or {}).get("acceptedTypes", []) if str(kind).startswith(".")]
+            steps.append(DraftStep(kind="files", accepted=accepted, **common))
+        elif step.get("executor") == "script" and script.get("runtime") == "python" and "inlineScript" in script:
             steps.append(DraftStep(kind="script", script=script["inlineScript"], **common))
         elif step.get("executor") == "agent" and "prompt" in agent:
             properties = (agent.get("outputSchema") or {}).get("properties", {})
@@ -378,19 +398,26 @@ def from_workflow(workflow: dict[str, Any]) -> Draft | None:
                 for name, spec in properties.items()
                 if spec.get("type", "string") in RETURN_TYPES
             ]
+            if agent.get("outputSchema") is not None and output_schema(returns) != agent["outputSchema"]:
+                return None
             steps.append(DraftStep(kind="agent", prompt=REVISE_NOTE_PATTERN.sub("", agent["prompt"]), returns=returns,
                                    skills=[entry for entry in agent.get("skills", []) if isinstance(entry, str)], **common))
-        elif step.get("executor") == "human" and set(verdicts) == {"approve", "revise", "reject"}:
-            steps.append(DraftStep(kind="review", send_back_to=names.get(verdicts["revise"]["target"], ""), **common))
+        elif step.get("executor") == "human" and review_names:
+            steps.append(DraftStep(kind="review", send_back_to=names.get(verdicts.get("revise", {}).get("target", ""), ""), **common))
         else:
             return None
     inputs = [
         DraftInput(name=entry["name"], description=entry.get("description", ""), required=entry.get("required", False))
         for entry in workflow.get("triggerInput", [])
     ]
-    draft = Draft(title=workflow.get("title", ""), description=workflow.get("description", ""), inputs=inputs, steps=steps)
+    asked_by_files = {step["id"].replace("-", "_") for step in listed if (step.get("ui") or {}).get("component") == "file-upload"}
+    inputs = [entry for entry in inputs if entry.name not in asked_by_files]
+    draft = Draft(title=workflow.get("title", ""), description=workflow.get("description", ""), inputs=inputs, steps=steps,
+                  env={str(key): str(value) for key, value in (workflow.get("env") or {}).items()})
+    if exact is False:
+        return draft if len(draft_problems(draft)) == 0 else None
     if any(sum(1 for route in step.routes if route.when != "") > MAX_CONDITIONS for step in steps):
         return None
     rebuilt = to_workflow(draft)
-    same = rebuilt["steps"] == workflow.get("steps") and rebuilt["transitions"] == workflow.get("transitions", [])
+    same = rebuilt["steps"] == workflow.get("steps") and rebuilt["transitions"] == workflow.get("transitions", []) and rebuilt.get("env") == workflow.get("env")
     return draft if same else None

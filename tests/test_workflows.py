@@ -66,7 +66,7 @@ def test_import_produces_a_workflow_force_can_run() -> None:
     assert outcomes["prepare"] == MANUAL
     assert outcomes["tidy"] == RUNS
     assert outcomes["draft"] == RUNS
-    assert next(step for step in result.workflow["steps"] if step["id"] == "draft")["agent"]["skills"] == [{"id": "summarise"}]
+    assert next(step for step in result.workflow["steps"] if step["id"] == "draft")["agent"]["skills"] == ["summarise"]
     assert outcomes["draft-review"] == ADDED
     assert outcomes["route"] == MANUAL
     assert outcomes["notify"] == MANUAL
@@ -1079,3 +1079,55 @@ def test_the_create_screen_loads_an_example_from_its_list_and_when_the_ai_names_
     names, has_data, skills_open, title = asyncio.run(drive())
     assert names == ["adverse-event-triage", "adverse-event-triage", "lab-value-check"]
     assert has_data is True and skills_open is True and title == "Lab Value Check"
+
+
+def test_importing_an_upload_agent_review_workflow_gives_an_editable_one_with_its_skill(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from typer.testing import CliRunner
+
+    from force.cli import app as cli
+    from force.draft import from_workflow
+
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("FORCE_CONFIG_DIR", str(tmp_path / "config"))
+    monkeypatch.setenv("FORCE_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.chdir(tmp_path)
+    source = tmp_path / "app" / "src"
+    source.mkdir(parents=True)
+    skill = tmp_path / "app" / "skills" / "cdisc-core"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text("---\nname: cdisc-core\ndescription: Validate datasets.\n---\nRun CORE.\n", encoding="utf-8")
+    workflow = {
+        "name": "cdisc-core-validation", "title": "CDISC CORE Validation", "roles": ["reviewer"],
+        "env": {"OPENROUTER_API_KEY": "{{OPENROUTER_API_KEY}}", "CDISC_LIBRARY_API_KEY": "{{CDISC_LIBRARY_API_KEY}}"},
+        "steps": [
+            {"id": "upload-datasets", "name": "Upload Datasets", "type": "creation", "executor": "human", "description": "Upload one file per dataset.",
+             "ui": {"component": "file-upload", "config": {"minFiles": 1, "maxFiles": 200, "acceptedTypes": [".xpt", "application/xml"]}}},
+            {"id": "validate", "name": "Validate with CDISC CORE", "type": "creation", "executor": "agent", "agentId": "87eaec66",
+             "agent": {"prompt": "Validate the uploaded datasets.", "image": "appsilon/container:1", "timeoutMinutes": 30}},
+            {"id": "review-report", "name": "Review Conformance Report", "type": "review", "executor": "human",
+             "verdicts": {"revise": {"target": "upload-datasets", "requiresComment": True}, "approve": {"target": "done"}}},
+            {"id": "done", "name": "Done", "type": "terminal", "executor": "human"},
+        ],
+        "transitions": [{"from": "upload-datasets", "to": "validate"}, {"from": "validate", "to": "review-report"},
+                        {"from": "review-report", "to": "upload-datasets"}, {"from": "review-report", "to": "done"}],
+    }
+    (source / "cdisc.wd.json").write_text(json.dumps(workflow), encoding="utf-8")
+
+    outcome = CliRunner().invoke(cli, ["import", str(source / "cdisc.wd.json")])
+    assert outcome.exit_code == 0, outcome.output
+    folder = tmp_path / "cdisc-core-validation"
+    assert (folder / "skills" / "cdisc-core" / "SKILL.md").exists() and (folder / "import-report.md").exists()
+    written = json.loads((folder / "workflow.wd.json").read_text(encoding="utf-8"))
+    assert find_problems(WorkflowDefinition.model_validate(written)) == []
+    assert written["env"] == {"CDISC_LIBRARY_API_KEY": "{{CDISC_LIBRARY_API_KEY}}"}
+    draft = from_workflow(written)
+    assert draft is not None
+    assert [(step.kind, step.name) for step in draft.steps] == [
+        ("files", "Upload Datasets"), ("agent", "Validate with CDISC CORE"), ("review", "Review Conformance Report"),
+    ]
+    assert draft.steps[0].accepted == [".xpt"] and draft.steps[1].skills == ["cdisc-core"] and draft.steps[2].send_back_to == "Upload Datasets"
+    assert "runs with less" in outcome.output and "opens in the designer" in outcome.output
+
+    with_form = {**workflow, "steps": [{"id": "intake", "name": "Intake", "executor": "human", "params": [{"name": "study"}]}, *workflow["steps"][1:]],
+                 "transitions": [{"from": "intake", "to": "validate"}, *workflow["transitions"][1:]]}
+    assert import_workflow(with_form, ["cdisc-core"]).editable is False

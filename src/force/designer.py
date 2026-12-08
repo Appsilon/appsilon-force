@@ -28,8 +28,9 @@ from force.draft import (
 from force.examples import EXAMPLES
 from force.ui import Key, Picker
 
-KIND_COLOURS = {"script": "#7db5ea", "agent": GREEN, "review": AMBER}
+KIND_COLOURS = {"files": "#9c8ad6", "script": "#7db5ea", "agent": GREEN, "review": AMBER}
 KIND_HINTS = {
+    "files": "Asks for files when a run starts and brings them into the run.",
     "script": "Code that prepares or checks data.",
     "agent": "A model does the work.",
     "review": "A person approves, sends back or rejects.",
@@ -393,6 +394,9 @@ class StepForm(ModalScreen[DraftStep | None]):
                 found = f"Found here: {', '.join(self.skill_names)}" if len(self.skill_names) > 0 else "None found here yet"
                 yield Static(f"skills, separated by commas. With a skill the agent runs commands and calls APIs on this machine. {found}", classes="field")
                 yield Input(value=", ".join(self.step.skills), id="step-skills")
+            if self.step.kind == "files":
+                yield Static("file types to accept, separated by commas, such as .xpt, .csv. Leave empty for any", classes="field")
+                yield Input(value=", ".join(self.step.accepted), id="step-accepted")
             if self.step.kind == "script":
                 yield Static("python script, must write result.json into FORCE_OUTPUT_DIR", classes="field")
                 yield TextArea(self.step.script or STARTER_SCRIPT, id="step-script", tab_behavior="focus")
@@ -427,6 +431,9 @@ class StepForm(ModalScreen[DraftStep | None]):
             updated.prompt = self.query_one("#step-prompt", TextArea).text.strip()
             updated.returns = returns_from_text(self.query_one("#returns", TextArea).text)
             updated.skills = [name.strip() for name in self.query_one("#step-skills", Input).value.split(",") if name.strip() != ""]
+        if self.step.kind == "files":
+            typed = [kind.strip().lower() for kind in self.query_one("#step-accepted", Input).value.split(",") if kind.strip() != ""]
+            updated.accepted = [kind if kind.startswith(".") else f".{kind}" for kind in typed]
         if self.step.kind == "script":
             updated.script = self.query_one("#step-script", TextArea).text
         if self.step.kind == "review" and len(self.earlier_names) > 0:

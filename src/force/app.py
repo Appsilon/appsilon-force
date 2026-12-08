@@ -50,7 +50,7 @@ from force.ui import ForceApp, Key, Picker, brand
 Generator = Callable[[str, Draft | None], Draft]
 WORKFLOW_KEYS = {"e": "edit_workflow", "c": "duplicate_workflow", "k": "skills", "g": "ask_ai", "i": "inputs", "t": "title", "x": "delete_workflow"}
 STEP_KEYS = {
-    "s": "add('script')", "a": "add('agent')", "r": "add('review')",
+    "f": "add('files')", "s": "add('script')", "a": "add('agent')", "r": "add('review')",
     "e": "edit", "c": "duplicate", "u": "move(-1)", "m": "move(1)", "d": "delete",
 }
 EVERY_MODE = {"edit", "readonly", "running", "review", "finished"}
@@ -70,6 +70,7 @@ SHORTCUTS = [
     ("steps", {"edit"}, "add script", "s", "add('script')", True),
     ("steps", {"edit"}, "add agent", "a", "add('agent')", True),
     ("steps", {"edit"}, "add review", "r", "add('review')", True),
+    ("steps", {"edit"}, "add files step", "f", "add('files')", False),
     ("steps", {"edit"}, "duplicate step", "c", "duplicate", False),
     ("steps", {"edit"}, "move step up", "u", "move(-1)", False),
     ("steps", {"edit"}, "move step down", "m", "move(1)", False),
@@ -416,8 +417,18 @@ class HomeApp(ForceApp[None]):
             definition, _ = load_definition(self.path)
             title.update(definition.title or definition.name)
             asks.update("Made outside the designer, so it can be run here but not edited.")
-            lines = [Text.assemble((f"{index + 1:>2}  ", "dim"), (f"{step.executor:<9}", "dim"), (step.name, "bold"))
-                     for index, step in enumerate(definition.steps) if step.type != "terminal"]
+            lines = []
+            for index, step in enumerate(step for step in definition.steps if step.type != "terminal"):
+                line = Text.assemble((f"{index + 1:>2}  ", "dim"), (f"{'files' if step.is_upload else step.executor:<9}", "dim"), (step.name, "bold"))
+                if step.description.strip() != "":
+                    line.append(f"\n             {step.description.strip()}", style="dim")
+                try:
+                    skills = [skill.name for skill in skills_for(step, self.path.parent)] if step.executor == "agent" else []
+                except AgentStop:
+                    skills = []
+                if len(skills) > 0:
+                    line.append(f"\n             skill{'s' if len(skills) != 1 else ''}: {', '.join(skills)}", style="green")
+                lines.append(line)
             flow.set_items(lines, enabled=False)
             return
         draft = self.draft or Draft()

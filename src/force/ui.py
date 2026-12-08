@@ -115,7 +115,8 @@ class Picker(VerticalScroll):
                 drawn.append("\n")
                 self.rows.append(position)
         self.query_one(PickerBody).update(drawn)
-        self.scroll_to(y=max(chosen_row - 2, 0), animate=False)
+        before = max((self.index or 0) - 1, 0)
+        self.scroll_to(y=next((row for row, item in enumerate(self.rows) if item == before), 0), animate=False)
 
     def _block(self, item: Text, width: int, fill: str | None, side: int = 3) -> list[Text]:
         """One item as full-width rows, with a blank row above and below, filled when it is the chosen one."""

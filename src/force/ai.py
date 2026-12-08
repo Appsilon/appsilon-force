@@ -12,8 +12,12 @@ from force.files import show_named
 from force.executors import _model_key_is_available, _parse_json_object
 
 DESIGNER_SYSTEM_PROMPT = f"""You design workflows for Force, a tool that runs a workflow on one person's machine.
-A workflow is a short ordered list of steps. There are three kinds of step:
+A workflow is a short ordered list of steps. There are four kinds of step:
 
+- "files": asks the person for files or a folder when the run starts and copies them into the run.
+  Use it as the first step when the work is done on files the person hands over, such as datasets.
+  Optionally list the file types to take in "accepted", for example [".xpt", ".csv"]. An agent step
+  with a skill can then work on those files.
 - "script": deterministic Python that prepares or checks data. Give the full code in "script".
   It must write a JSON object to result.json in the folder named by the FORCE_OUTPUT_DIR
   environment variable. It can read earlier results from the JSON file named by FORCE_INPUT,
@@ -64,7 +68,7 @@ you were asked to change an existing workflow, say what you changed instead. No 
 
 Reply with one JSON object and nothing else, in this shape:
 {{"title": "...", "description": "...", "summary": "...",
-"inputs": [{{"name": "...", "description": "...", "required": true}}], "steps": [{{"kind": "script|agent|review", "name": "...",
+"inputs": [{{"name": "...", "description": "...", "required": true}}], "steps": [{{"kind": "files|script|agent|review", "name": "...", "accepted": ["..."],
 "description": "...", "prompt": "...", "returns": [{{"name": "...", "type": "string", "description": "..."}}],
 "script": "...", "send_back_to": "...", "skills": ["..."], "routes": [{{"when": "...", "to": "..."}}]}}]}}
 Leave out fields that do not apply to a step's kind."""

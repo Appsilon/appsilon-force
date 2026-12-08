@@ -33,6 +33,7 @@ from force.engine import run_workflow
 from force.inputs import InputError, collect, from_arguments, from_assignments
 from force.importer import ADDED, MANUAL, REDUCED, RUNS, import_workflow, report_markdown
 from force.executors import _model_key_is_available as model_key_is_available
+from force.new import write_workflow
 from force.report import write_report
 from force.wizard import run_setup, run_upgrade
 
@@ -291,18 +292,28 @@ def new(
 @app.command("import")
 def import_command(
     file: Path = typer.Argument(..., help="A Mediforce workflow definition file"),
-    output: Optional[Path] = typer.Option(None, "--output", "-o", help="Where to write the Force workflow"),
+    output: Optional[Path] = typer.Option(None, "--output", "-o", help="The folder to write the Force workflow into (defaults to one named after it)"),
 ) -> None:
-    """Convert a Mediforce workflow so it runs on Force, and report what changed."""
+    """Convert a Mediforce workflow into a folder Force can run, with its skills, and report what changed."""
+    from force.agentic import find_skills
+
     if not file.exists():
         console.print(f"[red]No such file:[/red] {file}")
         raise typer.Exit(1)
-    result = import_workflow(json.loads(file.read_text(encoding="utf-8")))
+    found = find_skills(file.resolve().parent)
+    beside = [name for name, skill in found.items() if skill.beside_workflow]
+    result = import_workflow(json.loads(file.read_text(encoding="utf-8")), beside)
     converted = result.workflow
-    output_path = output if output is not None else Path(f"{converted['name']}.force.wd.json")
-    stem = output_path.name.replace(".wd.json", "").replace(".json", "")
-    report_path = output_path.with_name(f"{stem}.import-report.md")
-    output_path.write_text(json.dumps(converted, indent=2) + "\n", encoding="utf-8")
+    folder = output if output is not None else Path(str(converted["name"]))
+    if folder.exists() and any(folder.iterdir()):
+        console.print(f"{folder} already exists and is not empty. Choose another place with --output.")
+        raise typer.Exit(1)
+    output_path = write_workflow(folder, converted)
+    stem = "workflow"
+    report_path = folder / "import-report.md"
+    for name in result.skills:
+        if name in found and not (folder / "skills" / name).exists():
+            shutil.copytree(found[name].path.parent, folder / "skills" / name)
     title = str(converted.get("title", converted["name"]))
 
     current = get_settings(load_config())
@@ -355,6 +366,18 @@ def import_command(
     )
     for line in written:
         console.print(line)
+    copied = find_skills(folder.resolve())
+    for name in result.skills:
+        skill = copied.get(name)
+        if skill is None:
+            console.print(f"[bold yellow]Skill {name} was not found.[/bold yellow] Put it at {folder / 'skills' / name / 'SKILL.md'}.")
+        elif skill.environment is None:
+            console.print(f"Skill {name}: copied. It says nothing about the tools it needs, so they must already be on this machine.")
+        elif skill.environment.ready:
+            console.print(f"Skill {name}: copied, and its tools are installed.")
+        else:
+            console.print(f"Skill {name}: copied. Install its tools with: [bold]force skills --workflow {output_path} install {name}[/bold]")
+    console.print("It opens in the designer: run [bold]force[/bold] here." if result.editable else "It is run-only on the home screen.")
     console.print(f"Run it with: [bold]force run {output_path}[/bold]")
 
 

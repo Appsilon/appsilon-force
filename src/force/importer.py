@@ -3,7 +3,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from force.agentic import MODEL_SETTINGS
 from force.definition import INLINE_RUNTIMES, WorkflowDefinition, find_problems
+from force.draft import from_workflow, to_workflow
 from force.expressions import problem_with
 
 RUNS = "runs as is"
@@ -15,7 +17,6 @@ STOPPED_STEP_ID = "stopped"
 CONTAINER_FIELDS = ("image", "dockerfile", "repo")
 DROPPED_TOP_LEVEL = {
     "roles": "roles (Force has one reviewer)",
-    "env": "environment settings",
     "triggerInput": "trigger inputs",
     "triggers": "triggers",
     "workspace": "the run workspace",
@@ -46,6 +47,8 @@ class ImportResult:
     general: list[str] = field(default_factory=list)
     input_template: dict[str, str] = field(default_factory=dict)
     agent_models: list[str] = field(default_factory=list)
+    skills: list[str] = field(default_factory=list)
+    editable: bool = False
 
 
 def _step_name(steps_by_id: dict[str, dict[str, Any]], step_id: str) -> str:
@@ -60,8 +63,10 @@ def _base(step: dict[str, Any]) -> dict[str, Any]:
 
 
 class _Importer:
-    def __init__(self, source: dict[str, Any]) -> None:
+    def __init__(self, source: dict[str, Any], skills_beside: list[str] | None = None) -> None:
         self.source = source
+        self.skills_beside = skills_beside or []
+        self.skills_used: list[str] = []
         self.steps: list[dict[str, Any]] = list(source.get("steps", []))
         self.steps_by_id = {step["id"]: step for step in self.steps}
         self.transitions: list[dict[str, Any]] = [dict(entry) for entry in source.get("transitions", [])]
@@ -180,18 +185,27 @@ class _Importer:
         self.output_steps.append(kept)
         self.agent_models.append(str(config.get("model", "")))
 
-        if len(config.get("skills", [])) > 0:
-            agent_config["skills"] = config["skills"]
+        named = [entry if isinstance(entry, str) else str(entry.get("id", "")) for entry in config.get("skills", [])]
+        skills = named if len(named) > 0 else list(self.skills_beside) if step.get("agentId") is not None else []
+        if len(skills) > 0:
+            agent_config["skills"] = skills
+            self.skills_used += [name for name in skills if name not in self.skills_used]
+        elif step.get("agentId") is not None:
+            self.warnings.append(
+                f"'{step.get('name', step['id'])}' uses a registered agent, and no skills were found beside the file. "
+                "Put its skills in a skills/ folder next to the workflow and import again, or it will only answer from its prompt."
+            )
         lost: list[str] = []
         if step.get("mcp") is not None or step.get("mcpRestrictions") is not None or config.get("mcp") is not None:
             lost.append("tool servers")
         if any(field in config for field in CONTAINER_FIELDS):
             lost.append("its container image")
+        with_skills = f", with the skill{'s' if len(skills) != 1 else ''} {', '.join(skills)}" if len(skills) > 0 else ""
         if len(lost) > 0:
-            self._note(step, REDUCED, f"the agent runs without {', '.join(lost)}; check the model name in 'force settings'")
+            where = "; its commands run on this machine, so the skill's tools must be installed here" if "its container image" in lost and len(skills) > 0 else ""
+            self._note(step, REDUCED, f"the agent runs{with_skills}, without {', '.join(lost)}{where}")
         else:
-            skills_note = "; put each skill's folder in skills/ beside the workflow" if "skills" in agent_config else ""
-            self._note(step, RUNS, f"the prompt and model carry over{skills_note}")
+            self._note(step, RUNS, f"the prompt carries over{with_skills}")
 
         if step.get("autonomyLevel") == "L3":
             self._add_review_after(step)
@@ -234,6 +248,11 @@ class _Importer:
             }
             self.output_steps.append({**_base(step), "type": "review", "executor": "human", "verdicts": kept_verdicts})
             self._note(step, RUNS, "the decisions carry over; whoever runs Force is the reviewer")
+            return
+        if (step.get("ui") or {}).get("component") == "file-upload":
+            config = {key: value for key, value in ((step["ui"].get("config") or {}).items()) if key in ("minFiles", "acceptedTypes")}
+            self.output_steps.append({**_base(step), "executor": "human", "ui": {"component": "file-upload", "config": config}})
+            self._note(step, RUNS, "Force asks for the files, as a folder or file paths, when the run starts")
             return
         if len(step.get("params", [])) > 0:
             fields = ", ".join(str(param.get("name")) for param in step["params"])
@@ -328,8 +347,27 @@ class _Importer:
         for key in ("namespace", "title", "description"):
             if key in self.source:
                 result[key] = self.source[key]
+        env = {key: value for key, value in (self.source.get("env") or {}).items() if key not in MODEL_SETTINGS}
+        if len(env) > 0:
+            result["env"] = env
+            general.append(f"Kept for the workflow's commands, filled from your shell when you run: {', '.join(env)}.")
+        if len(env) < len(self.source.get("env") or {}):
+            general.append("Model settings in the workflow's environment were left out; Force uses the model and key in your settings.")
         result["steps"] = self.output_steps
         result["transitions"] = kept_transitions
+
+        draft = from_workflow(result, exact=False)
+        editable = draft is not None
+        if draft is not None:
+            two_choice = any(len(step.get("verdicts") or {}) == 2 for step in self.output_steps)
+            result = {**{key: result[key] for key in ("namespace",) if key in result}, **to_workflow(draft)}
+            general.append("It opens in Force's designer, so you can edit its steps there.")
+            if two_choice:
+                general.append("Reviews now offer Approve, Send back and Reject; the original had no Reject.")
+            if any((step.get("agent") or {}).get("model") for step in self.steps):
+                general.append("Steps no longer name their own model; Force uses the one in your settings.")
+        else:
+            general.append("It can be run in Force but not edited in the designer, because it has steps the designer has no form for.")
 
         for problem in find_problems(WorkflowDefinition.model_validate(result)):
             self.warnings.append(f"Still needs fixing by hand: {problem}")
@@ -341,11 +379,14 @@ class _Importer:
             general=general,
             input_template=self.input_template,
             agent_models=self.agent_models,
+            skills=self.skills_used,
+            editable=editable,
         )
 
 
-def import_workflow(source: dict[str, Any]) -> ImportResult:
-    return _Importer(source).run()
+def import_workflow(source: dict[str, Any], skills_beside: list[str] | None = None) -> ImportResult:
+    """Convert a Mediforce workflow. skills_beside names the skills found next to the file, for steps that use a registered agent."""
+    return _Importer(source, skills_beside).run()
 
 
 def report_markdown(title: str, result: ImportResult) -> str:
