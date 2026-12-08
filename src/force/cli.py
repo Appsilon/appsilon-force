@@ -18,7 +18,6 @@ from force.config import (
     apply_credentials,
     default_reviewer_name,
     get_app_version,
-    get_backup_path,
     get_config_path,
     get_credentials_path,
     load_credentials,
@@ -26,8 +25,6 @@ from force.config import (
     load_config,
     needs_setup,
     reviewer_name,
-    save_config,
-    upgraded_from,
 )
 from force.definition import Step, WorkflowDefinition, find_problems, load_definition
 from force.engine import run_workflow
@@ -69,8 +66,6 @@ def _startup(
     config = load_config()
     if needs_setup(config):
         _first_run(config)
-    elif upgraded_from(config) is not None:
-        save_config({**config, "app_version": get_app_version()})
     if context.invoked_subcommand is None:
         _open_home()
 
@@ -256,7 +251,7 @@ def reset(
     assume_yes: bool = typer.Option(False, "--yes", "-y", help="Do not ask before deleting"),
 ) -> None:
     """Delete your settings, saved keys and past runs, so Force starts fresh."""
-    targets = [path for path in (get_config_path(), get_backup_path(), get_credentials_path()) if path.exists()]
+    targets = [path for path in (get_config_path(), get_credentials_path()) if path.exists()]
     if keep_runs is False and runs_dir.exists():
         targets.append(runs_dir.resolve())
     if len(targets) == 0:
@@ -408,7 +403,6 @@ def run(
     input_file: Optional[Path] = typer.Option(None, "--input", help="JSON file passed to the run as its input"),
     assignments: Optional[list[str]] = typer.Option(None, "--set", help="One input as name=value (repeatable)"),
     simulate: bool = typer.Option(False, "--simulate", help="Use prepared agent output and call no model"),
-    plain: bool = typer.Option(False, "--plain", help="Ask for inputs with plain prompts, not the form"),
     runs_dir: Path = typer.Option(Path(".force/runs"), "--runs-dir", help="Where run folders are written"),
     open_report: Optional[bool] = typer.Option(None, "--open/--no-open", help="Open the audit report when done"),
 ) -> None:
@@ -428,9 +422,7 @@ def run(
                 "[yellow]This workflow lists no inputs, so its steps may ignore those values. "
                 "They are passed as input.args.[/yellow]"
             )
-        collected = collect(
-            definition.title or definition.name, fields, provided, _is_interactive(), plain, str(current["theme"])
-        )
+        workflow_input = collect(fields, provided, _is_interactive())
     except InputError as error:
         console.print(f"[red]{error}[/red]")
         if len(fields) > 0:
@@ -438,10 +430,6 @@ def run(
             for field in fields:
                 console.print(f"  - {field.name}: {field.description}")
         raise typer.Exit(1)
-    if collected is None:
-        console.print("Run cancelled. Nothing was started.")
-        raise typer.Exit(1)
-    workflow_input = collected
     for name, value in workflow_input.items():
         console.print(f"  [dim]{name}:[/dim] {value}")
     run_dir = run_workflow(

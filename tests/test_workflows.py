@@ -15,7 +15,8 @@ from force.definition import InputField, WorkflowDefinition, find_problems
 from force.expressions import evaluate, problem_with
 from force.app import HomeApp, workflow_title
 from force.draft import STARTER_SCRIPT, Draft, DraftStep, draft_problems, inputs_from_text, to_workflow
-from force.inputs import InputError, InputsApp, coerce, collect, from_arguments, from_assignments
+from force.inputs import InputError, InputsScreen, coerce, collect, from_arguments, from_assignments
+from force.ui import ScreenApp
 from force.importer import ADDED, MANUAL, RUNS, import_workflow, report_markdown
 from force.new import write_workflow
 
@@ -203,15 +204,15 @@ def test_a_missing_needed_input_is_named_when_nobody_can_be_asked() -> None:
     fields = [InputField(name="words", required=True, description="Three words")]
 
     with pytest.raises(InputError, match="words"):
-        collect("Etymology", fields, {}, interactive=False, plain=True, theme_name="dark")
-    assert collect("Etymology", fields, {"words": "a b c"}, interactive=False, plain=True, theme_name="dark") == {"words": "a b c"}
+        collect(fields, {}, interactive=False)
+    assert collect(fields, {"words": "a b c"}, interactive=False) == {"words": "a b c"}
 
 
 def test_input_form_collects_values_and_insists_on_needed_ones() -> None:
     fields = [InputField(name="words", required=True), InputField(name="tone", options=["plain", "formal"])]
 
     async def drive() -> tuple[bool, dict[str, Any] | None]:
-        app = InputsApp("Etymology", fields, {}, "dark")
+        app = ScreenApp(InputsScreen("Etymology", fields, {}), "dark")
         async with app.run_test(size=(100, 40)) as pilot:
             await pilot.pause()
             await pilot.press("ctrl+s")
@@ -825,7 +826,7 @@ def test_every_bundled_example_is_editable_and_runs_to_the_end_without_a_model(t
     for variable in ("FORCE_MODEL", "OPENROUTER_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY"):
         monkeypatch.delenv(variable, raising=False)
     page = build_docs()
-    assert len(EXAMPLES) >= 5 and "Not built yet" not in page
+    assert len(EXAMPLES) == 3 and "Not built yet" not in page
     for example in EXAMPLES:
         assert draft_problems(example.draft) == []
         assert from_workflow(to_workflow(example.draft)) == example.draft
@@ -933,7 +934,7 @@ def test_the_mediforce_cdisc_workflow_shape_runs_unchanged_with_a_skill_and_tool
     assert "# Skill: cdisc-core" in system and "Run CORE and report only what it found." in system
     assert str(run_dir / "steps" / "upload-datasets-1" / "files") in system
     told = next(message["content"] for message in seen[0]["messages"] if message.get("role") == "tool")
-    assert "key=library-secret model=\n" in told
+    assert "key={{CDISC_LIBRARY_API_KEY}} model=\n" in told and "library-secret" not in told
     completed = [event for event in read_events(run_dir / "audit.jsonl") if event["type"] == "step.completed" and event["step"] == "validate"][0]
     assert [action["tool"] for action in completed["data"]["actions"]] == ["run_command", "write_file", "write_file"]
     assert completed["data"]["skills"][0]["name"] == "cdisc-core" and completed["data"]["filesProduced"] == ["core-report.json"]
@@ -942,14 +943,12 @@ def test_the_mediforce_cdisc_workflow_shape_runs_unchanged_with_a_skill_and_tool
 
 def test_docs_page_carries_its_screenshots_inside_it() -> None:
     from force.docs import GUIDE, build_docs
-    from force.examples import EXAMPLES
 
     page = build_docs()
     named = set(re.findall(r"\]\(screenshots/([A-Za-z0-9._-]+)\)", GUIDE.read_text(encoding="utf-8")))
     assert len(named) >= 4 and all((GUIDE.parent / "screenshots" / name).exists() for name in named)
-    assert all((GUIDE.parent / "screenshots" / f"example-{example.slug}.svg").exists() for example in EXAMPLES)
     assert 'src="screenshots/' not in page
-    assert page.count('src="data:image/') == len(named) + len(EXAMPLES)
+    assert page.count('src="data:image/') == len(named)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="agent commands are run with bash")
@@ -1185,3 +1184,29 @@ def test_a_run_still_working_when_force_is_quit_carries_on_and_waits_for_review(
         time.sleep(0.05)
     assert json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))["status"] == "waiting"
     assert asyncio.run(reopen()) == ["Slow: Check"]
+
+
+def test_first_run_saves_defaults_when_the_preferences_screen_is_cancelled(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from force import cli, config
+
+    monkeypatch.setenv("FORCE_CONFIG_DIR", str(tmp_path))
+    monkeypatch.setattr(preferences, "PreferencesApp", lambda settings: type("Cancelled", (), {"run": lambda self: None})())
+    assert config.needs_setup(config.load_config()) is True
+    cli._first_run(config.load_config())
+    saved = config.load_config()
+    assert config.needs_setup(saved) is False and saved["settings"]["reviewer_name"] != ""
+
+
+def test_two_uploaded_files_with_one_name_stop_the_run(tmp_path: Path) -> None:
+    from force.definition import Step
+    from force.executors import StepContext, StepFailure, run_upload
+
+    for folder in ("a", "b"):
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / "dm.xpt").write_bytes(folder.encode())
+    step = Step.model_validate({"id": "upload", "name": "Upload", "executor": "human", "ui": {"component": "file-upload"}})
+    (tmp_path / "step").mkdir()
+    context = StepContext(workflow_dir=tmp_path, step_dir=tmp_path / "step", attempt=1, inputs={"input": {"upload": f"{tmp_path / 'a' / 'dm.xpt'} {tmp_path / 'b' / 'dm.xpt'}"}},
+                          reviewed_step_id=None, simulate=False, reviewer="t", model_override="")
+    with pytest.raises(StepFailure, match="more than one file is called dm.xpt"):
+        run_upload(step, context)

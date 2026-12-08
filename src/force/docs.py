@@ -9,6 +9,7 @@ from pathlib import Path
 from markdown_it import MarkdownIt
 
 from force.config import get_app_version, get_config_dir
+from force.draft import slugify
 from force.examples import gallery_markdown
 
 GUIDE = Path(__file__).parent / "guide.md"
@@ -84,10 +85,6 @@ PAGE = """<!doctype html>
 """
 
 
-def _slug(title: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
-
-
 IMAGE_TYPES = {".svg": "image/svg+xml", ".png": "image/png"}
 
 
@@ -112,7 +109,7 @@ def build_docs() -> str:
     sections = [f'<section id="overview">{renderer.render(parts[0])}</section>']
     links = ['<a href="#overview">Overview</a>']
     for title, body in zip(parts[1::2], parts[2::2]):
-        slug = _slug(title)
+        slug = slugify(title)
         sections.append(f'<section id="{slug}"><h2>{escape(title)}</h2>{renderer.render(body)}</section>')
         links.append(f'<a href="#{slug}">{escape(title)}</a>')
     return PAGE.format(version=escape(get_app_version()), links="\n  ".join(links), sections=_inline_images("\n".join(sections)))

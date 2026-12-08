@@ -39,10 +39,6 @@ def get_config_path() -> Path:
     return get_config_dir() / "settings.json"
 
 
-def get_backup_path() -> Path:
-    return get_config_dir() / "settings.backup.json"
-
-
 def get_credentials_path() -> Path:
     return get_config_dir() / "credentials.json"
 
@@ -96,13 +92,6 @@ def save_config(config: dict[str, Any]) -> None:
 
 def needs_setup(config: dict[str, Any]) -> bool:
     return config.get("setup_complete") is not True
-
-
-def upgraded_from(config: dict[str, Any]) -> str | None:
-    if needs_setup(config):
-        return None
-    stored_version = config.get("app_version", "0.0.0")
-    return stored_version if stored_version != get_app_version() else None
 
 
 def get_settings(config: dict[str, Any]) -> dict[str, Any]:

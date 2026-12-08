@@ -49,7 +49,6 @@ ref = "v1.0.0"
 
 async def capture(root: Path) -> Path | None:
     from force.app import HomeApp
-    from force.examples import EXAMPLES
 
     def app_for() -> HomeApp:
         app = HomeApp(root=root, theme_name="light")
@@ -66,12 +65,6 @@ async def capture(root: Path) -> Path | None:
     app = app_for()
     async with app.run_test(size=SIZE) as pilot:
         await pilot.pause()
-        for position, example in enumerate(EXAMPLES, start=1):
-            app.query_one("#workflows").choose(position)
-            await app._show(app.paths[position - 1])
-            await pilot.pause()
-            assert app.draft is not None and app.draft.title == example.draft.title, example.draft.title
-            app.save_screenshot(f"example-{example.slug}.svg", path=str(OUT))
         app.query_one("#workflows").choose(2)
         await app._show(app.paths[1])
         await pilot.press("e", "down")

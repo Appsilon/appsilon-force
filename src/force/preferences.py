@@ -146,8 +146,8 @@ def PreferencesApp(settings: dict[str, Any]) -> ScreenApp[Any]:
 
 
 def save_preferences(outcome: dict[str, Any]) -> None:
-    from force.config import get_app_version, load_config, save_config, save_credential
+    from force.config import load_config, save_config, save_credential
 
     if outcome["api_key"] is not None:
         save_credential(*outcome["api_key"])
-    save_config({**load_config(), "app_version": get_app_version(), "setup_complete": True, "settings": outcome["settings"]})
+    save_config({**load_config(), "setup_complete": True, "settings": outcome["settings"]})

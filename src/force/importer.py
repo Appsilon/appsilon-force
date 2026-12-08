@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from force.agentic import MODEL_SETTINGS
+from force.models import MODEL_SETTINGS
 from force.definition import INLINE_RUNTIMES, WorkflowDefinition, find_problems
 from force.draft import from_workflow, to_workflow
 from force.expressions import problem_with
@@ -363,14 +363,14 @@ class _Importer:
         result["steps"] = self.output_steps
         result["transitions"] = kept_transitions
 
+        if self.upload_limits_dropped:
+            general.append("Upload limits Force does not use were left out: the most files allowed, and file types given as media types.")
         draft = from_workflow(result, exact=False)
         editable = draft is not None
         if draft is not None:
             two_choice = any(len(step.get("verdicts") or {}) == 2 for step in self.output_steps)
             result = {**{key: result[key] for key in ("namespace",) if key in result}, **to_workflow(draft)}
             general.append("It opens in Force's designer, so you can edit its steps there.")
-            if self.upload_limits_dropped:
-                general.append("Upload limits Force does not use were left out: the most files allowed, and file types given as media types.")
             if two_choice:
                 general.append("Reviews now offer Approve, Send back and Reject; the original had no Reject.")
             if any((step.get("agent") or {}).get("model") for step in self.steps):

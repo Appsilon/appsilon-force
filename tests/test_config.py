@@ -37,17 +37,11 @@ def test_broken_file_is_treated_as_empty(config_dir: Path) -> None:
 
 
 def test_save_then_load_round_trips(config_dir: Path) -> None:
-    saved = {"app_version": config.get_app_version(), "setup_complete": True, "settings": {"theme": "light"}}
+    saved = {"setup_complete": True, "settings": {"theme": "light"}}
     config.save_config(saved)
     loaded = config.load_config()
     assert loaded == saved
     assert config.needs_setup(loaded) is False
-    assert config.upgraded_from(loaded) is None
-
-
-def test_older_version_is_detected(config_dir: Path) -> None:
-    old = {"app_version": "0.0.1", "setup_complete": True, "settings": {"theme": "light"}}
-    assert config.upgraded_from(old) == "0.0.1"
 
 
 def test_defaults_fill_in_settings_an_older_version_did_not_have(config_dir: Path) -> None:

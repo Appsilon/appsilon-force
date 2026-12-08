@@ -123,7 +123,7 @@ In the step list, a step that branches is followed by its branches side by side,
 
 A workflow can list what it needs from you, such as a few words, a file path or a study id. In the designer, pressing `i` edits that list, and the AI adds inputs itself when your description calls for them. They are stored as `triggerInput`, the same field Mediforce uses.
 
-When you run a workflow that lists inputs, Force asks for them in a short form before the first step. You can also give them up front:
+When you run a workflow that lists inputs, Force asks for them before the first step: in a short form on the home screen, or as typed answers with `force run`. You can also give them up front:
 
 ```bash
 force run workflow.wd.json kahwa coffee cafe
@@ -242,7 +242,7 @@ What is kept apart:
 - **Runs:** every run has its own folder, and every step attempt its own folder inside it. A step's commands start in a work folder there.
 - **Inputs:** files given to an upload step are copied into the run and hashed, so a run works on its own copy and the originals are not changed by it.
 - **Your model key:** it is used by Force to call the model and is never placed in the environment of a script or of an agent's commands.
-- **Other secrets:** a command sees one only if the workflow lists it under `env`. In an API call the model writes `{{NAME}}` and Force fills in the value, so the model itself never sees it.
+- **Other secrets:** a command sees one only if the workflow lists it under `env`. In an API call the model writes `{{NAME}}` and Force fills in the value. If a command prints a secret, Force puts `{{NAME}}` back in its place before the model sees the output.
 - **What the model is shown:** only the step's inputs, earlier results and the files you named. Hidden files and folders are never sent.
 - **The record:** every command, file and API call is written to the run's audit trail, with a hash of each skill used.
 

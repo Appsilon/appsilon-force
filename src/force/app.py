@@ -858,7 +858,7 @@ class HomeApp(ForceApp[None]):
         async def start(answers: dict[str, Any] | None) -> None:
             if answers is None:
                 return
-            values = collect(title, definition.triggerInput, answers, False, True, "") or {}
+            values = collect(definition.triggerInput, answers, False)
             run = Run(title=title, path=path)
             run.log_lines = [Text.assemble((f"{name}: ", "dim"), str(value)) for name, value in values.items()]
             self.runs.append(run)

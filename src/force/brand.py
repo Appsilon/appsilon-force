@@ -5,9 +5,6 @@ from rich.text import Text
 
 MARK = "✱"
 GREEN = "#3fb86a"
-EMERALD = "#059467"
-MINT = "#35d49a"
-NAVY = "#073763"
 AMBER = "#f59e0b"
 TAGLINE = "Human-in-the-lead AI workflows, on your own machine"
 

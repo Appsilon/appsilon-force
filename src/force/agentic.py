@@ -14,12 +14,12 @@ from typing import Any, Callable
 
 from force.config import get_config_dir
 from force.definition import Step
+from force.models import MODEL_SETTINGS
 from force.environments import Environment, SkillSetupError, read_environment
 
 MAX_TURNS = 60
 MAX_TOOL_OUTPUT = 8000
 DEFAULT_TIMEOUT_MINUTES = 30
-MODEL_SETTINGS = {"ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY", "GEMINI_API_KEY", "ANTHROPIC_BASE_URL"}
 PLACEHOLDER = re.compile(r"\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}")
 
 
@@ -107,7 +107,7 @@ def skills_for(step: Step, workflow_dir: Path) -> list[Skill]:
 
 def uses_tools(step: Step) -> bool:
     agent = step.agent
-    return agent is not None and (len(agent.skills) > 0 or agent.tools is True or step.agentId is not None)
+    return agent is not None and (len(agent.skills) > 0 or step.agentId is not None)
 
 
 def workflow_env(declared: dict[str, str]) -> dict[str, str]:
@@ -180,7 +180,7 @@ class Workspace:
         environment.update({**self.env, "FORCE_OUTPUT_DIR": str(self.step_dir)})
         environment["PATH"] = os.pathsep.join([*[str(folder) for folder in self.programs], environment.get("PATH", "")])
         try:
-            done = subprocess.run(["bash", "-c", command], capture_output=True, text=True, timeout=timeout, cwd=self.work, env=environment)
+            done = subprocess.run(["bash", "-c", command], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout, cwd=self.work, env=environment)
         except subprocess.TimeoutExpired:
             return 124, f"The command did not finish within {timeout} seconds and was stopped."
         return done.returncode, (done.stdout + done.stderr)
@@ -252,6 +252,9 @@ def _use(name: str, arguments: dict[str, Any], workspace: Workspace) -> tuple[st
         record = {"did": f"{str(arguments.get('method', 'GET')).upper()} {arguments['url']}", "outcome": f"status {status}"}
     else:
         told, record = f"There is no tool called {name}.", {"did": name, "outcome": "unknown tool"}
+    for secret_name, value in workspace.env.items():
+        if len(value) >= 6:
+            told = told.replace(value, f"{{{{{secret_name}}}}}")
     return _clip(told), {"tool": name, **record, "seconds": round(time.monotonic() - started, 1)}
 
 

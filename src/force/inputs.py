@@ -11,7 +11,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Input, Select, Static, Switch, TextArea
 
 from force.definition import InputField
-from force.ui import Key, ScreenApp, brand
+from force.ui import Key, brand
 
 LONG_TEXT_TYPES = {"textarea", "object"}
 TRUE_WORDS = {"true", "yes", "y", "1", "on"}
@@ -141,28 +141,11 @@ class InputsScreen(ModalScreen[dict[str, Any] | None]):
         self.dismiss(None)
 
 
-def InputsApp(workflow_title: str, fields: list[InputField], values: dict[str, Any], theme_name: str) -> ScreenApp[Any]:
-    return ScreenApp(InputsScreen(workflow_title, fields, values), theme_name)
-
-
-def collect(
-    workflow_title: str,
-    fields: list[InputField],
-    provided: dict[str, Any],
-    interactive: bool,
-    plain: bool,
-    theme_name: str,
-) -> dict[str, Any] | None:
+def collect(fields: list[InputField], provided: dict[str, Any], interactive: bool) -> dict[str, Any]:
     values = dict(provided)
     wants_asking = any(field.name not in values for field in fields)
     if len(fields) > 0 and wants_asking and interactive is True:
-        if plain is True:
-            values = ask_plainly(fields, values)
-        else:
-            answered = InputsApp(workflow_title, fields, values, theme_name).run()
-            if answered is None:
-                return None
-            values = {**values, **answered}
+        values = ask_plainly(fields, values)
     missing = missing_required(fields, values)
     if len(missing) > 0:
         names = ", ".join(field.name for field in missing)

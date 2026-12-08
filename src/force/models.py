@@ -37,6 +37,10 @@ PROVIDERS = [
 ]
 
 
+MODEL_KEYS = {provider.key: provider.env_var for provider in PROVIDERS if provider.env_var is not None}
+MODEL_SETTINGS = {*MODEL_KEYS.values(), "ANTHROPIC_BASE_URL"}
+
+
 def full_model_name(provider_key: str, model: str) -> str:
     return model if model.startswith(f"{provider_key}/") else f"{provider_key}/{model}"
 

@@ -38,7 +38,6 @@ class AgentConfig(BaseModel):
     outputSchema: dict[str, Any] | None = None
     skills: list[Any] = Field(default_factory=list)
     timeoutMinutes: int | None = None
-    tools: bool | None = None
 
 
 class Step(BaseModel):

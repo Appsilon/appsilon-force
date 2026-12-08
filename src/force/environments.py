@@ -16,6 +16,7 @@ else:
 
 SPEC_NAME = "force.toml"
 READY = ".force-ready"
+INSTALL_TIMEOUT_SECONDS = 1800
 
 
 class SkillSetupError(Exception):
@@ -104,7 +105,10 @@ def _uv() -> list[str]:
 
 def _do(command: list[str], say: Callable[[str], None], what: str) -> None:
     say(what)
-    done = subprocess.run(command, capture_output=True, text=True)
+    try:
+        done = subprocess.run(command, capture_output=True, text=True, timeout=INSTALL_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired as stalled:
+        raise SkillSetupError(f"Could not {what}: it did not finish within {INSTALL_TIMEOUT_SECONDS // 60} minutes") from stalled
     if done.returncode != 0:
         raise SkillSetupError(f"Could not {what}: {(done.stderr or done.stdout).strip()[-600:]}")
 

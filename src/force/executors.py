@@ -14,14 +14,8 @@ from typing import Any, Callable
 from force.contract import ContractError, check_reply, reply_schema
 from force.agentic import AgentStop, run_with_tools, skills_for, uses_tools
 from force.definition import Step
+from force.models import MODEL_KEYS, MODEL_SETTINGS
 from force.files import show_named
-
-PROVIDER_KEYS = {
-    "anthropic": "ANTHROPIC_API_KEY",
-    "openai": "OPENAI_API_KEY",
-    "openrouter": "OPENROUTER_API_KEY",
-    "gemini": "GEMINI_API_KEY",
-}
 
 INLINE_INTERPRETERS = {
     "python": ("python", ".py"),
@@ -74,7 +68,7 @@ def run_script(step: Step, context: StepContext) -> StepOutcome:
         raise StepFailure(f"{step.id}: missing script configuration")
     input_path = context.step_dir / "input.json"
     result_path = context.step_dir / "result.json"
-    environment = {name: value for name, value in os.environ.items() if name not in PROVIDER_KEYS.values()}
+    environment = {name: value for name, value in os.environ.items() if name not in MODEL_SETTINGS}
     environment["PATH"] = f"{Path(sys.executable).parent}{os.pathsep}{environment.get('PATH', '')}"
     environment["FORCE_INPUT"] = str(input_path)
     environment["FORCE_OUTPUT_DIR"] = str(context.step_dir)
@@ -82,6 +76,7 @@ def run_script(step: Step, context: StepContext) -> StepOutcome:
     completed = subprocess.run(
         command,
         shell=True,
+        stdin=subprocess.DEVNULL,
         cwd=context.workflow_dir,
         env=environment,
         capture_output=True,
@@ -133,7 +128,7 @@ def _model_key_is_available(model: str) -> bool:
     provider = model.split("/", 1)[0]
     if provider == "ollama":
         return True
-    key_name = PROVIDER_KEYS.get(provider)
+    key_name = MODEL_KEYS.get(provider)
     return key_name is not None and os.environ.get(key_name, "") != ""
 
 
@@ -255,6 +250,10 @@ def run_upload(step: Step, context: StepContext) -> StepOutcome:
     kept = [path for path in files if len(accepted) == 0 or path.suffix.lower() in accepted]
     if len(kept) < int(config.get("minFiles", 1)):
         raise StepFailure(f"{step.id}: no usable files in '{given}'. Accepted: {', '.join(accepted) or 'any file'}.")
+    names = [path.name for path in kept]
+    repeated = sorted({name for name in names if names.count(name) > 1})
+    if len(repeated) > 0:
+        raise StepFailure(f"{step.id}: more than one file is called {', '.join(repeated)}. Give each file a different name.")
     folder = context.step_dir / "files"
     folder.mkdir(exist_ok=True)
     listed = []
