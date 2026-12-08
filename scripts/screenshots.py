@@ -15,7 +15,7 @@ import tempfile
 from pathlib import Path
 
 OUT = Path(__file__).resolve().parent.parent / "src" / "force" / "screenshots"
-SIZE = (132, 38)
+SIZE = (213, 60)
 CHROME = [
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
     shutil.which("google-chrome") or "",
