@@ -7,8 +7,10 @@ Force reads a subset of the [Mediforce](https://mediforce.ai) workflow format, s
 ## Getting started and the home screen
 
 ```bash
-pipx install appsilon-force
+uv tool install git+https://github.com/Appsilon/appsilon-force
 ```
+
+Force is not on PyPI yet, so it installs from its repository, which you need access to. `pipx install git+https://github.com/Appsilon/appsilon-force` works too.
 
 ```bash
 force
@@ -29,20 +31,20 @@ Force remembers every folder you use this way, as a map of names to places under
 
 Files you name when a run starts are still looked up from the folder you are in.
 
-Shortcuts follow the panel: with the workflow list in focus you get run, new, edit, duplicate, ask AI, inputs, title and delete workflow; with the steps in focus you get edit, add, duplicate, move and delete step; with a run in focus you get your decision keys. A key from another panel does nothing.
+Shortcuts follow the panel: with the workflow list in focus you get run, new, edit, duplicate, ask AI, skills, inputs, title and delete workflow; with the steps in focus you get edit, add, duplicate, move and delete step; with a run in focus you get your decision keys. A key from another panel does nothing.
 
 You can start several runs and keep working while they wait. Changes to a saved workflow are saved as you make them. Tab, shift+Tab and the left and right arrows move between panels, and the panel you are in has a green border. Tab also moves between fields in a form. On the workflow list, `e` takes you into the steps to edit them, `c` duplicates the selected workflow as `<title> copy`, and `x` deletes it after asking you to confirm; past runs and their reports are kept. On the steps, `c` duplicates the selected step.
 
-Esc quits, after asking: press `q` to confirm or Esc again to stay. If a new workflow has not been saved, the same prompt offers to save everything and quit. A run waiting for your review survives quitting: open Force again in the same folder and it is back in the list, ready for your decision. A run that is still working when you quit carries on in the background: your terminal is free at once, the run keeps going even if you close the terminal window, and it is waiting for you the next time you open Force. Open Force again while it is still going and it is listed as working, with its progress so far. If its background process has died, it is shown as failed. A run that fails while Force is closed is marked failed in its run folder; you are not told at the moment it happens.
+Esc quits, after asking: press `q` to confirm or Esc again to stay. If a new workflow has not been saved, the same prompt offers to save everything and quit. A run waiting for your review survives quitting: open Force again and it is back in the list, ready for your decision. A run that is still working when you quit carries on in the background: your terminal is free at once, the run keeps going even if you close the terminal window, and it is waiting for you the next time you open Force. Open Force again while it is still going and it is listed as working, with its progress so far. If its background process has died, it is shown as failed. A run that fails while Force is closed is marked failed in its run folder; you are not told at the moment it happens.
 
-To try a bundled example without the home screen, copy it out and run it:
+To try a bundled example without the home screen, copy it into your Force folder and run it:
 
 ```bash
 force example adverse-event-triage
 ```
 
 ```bash
-force run adverse-event-triage/workflow.wd.json --set listing="events.csv" --open
+force run ~/Force/adverse-event-triage/workflow.wd.json --set listing="events.csv" --open
 ```
 
 The example reads a small synthetic adverse event listing, summarises it by CTCAE grade, has an agent draft a safety narrative, and then stops for you to approve it, send it back with a comment, or reject it. If a decision needs a comment, Force puts you in the comment box and Enter sends it. Sending it back runs the agent step again.
@@ -51,7 +53,7 @@ The example reads a small synthetic adverse event listing, summarises it by CTCA
 
 ## First run and settings
 
-The first time you run `force` in a terminal it opens the preferences screen: your name for the audit trail, light or dark theme, which model agent steps should use and its key, and whether to open the report after each run. Save with `ctrl+s`. `force settings` opens the same screen whenever you want to change something, and `force settings --show` prints the settings.
+The first time you run `force` in a terminal it opens the preferences screen: your name for the audit trail, the folder your workflows are kept in, light or dark theme, which model agent steps should use and its key, and whether to open the report after each run. Save with `ctrl+s`. `force settings` opens the same screen whenever you want to change something, and `force settings --show` prints the settings.
 
 Settings live in `~/.config/force/settings.json` (or `$XDG_CONFIG_HOME/force`, or wherever `FORCE_CONFIG_DIR` points). After an upgrade your settings are kept, and anything new takes its default until you change it.
 
@@ -61,7 +63,7 @@ Force never opens the preferences screen when it is not attached to a terminal, 
 
 The agent step calls a model from OpenRouter, OpenAI, Anthropic, Google Gemini or a local Ollama, named as `provider/model`. Pick a provider and model in `force settings`; if that provider has no key yet, type one there (hidden as you type) and press Enter to list its models. Type in the box above the model list to narrow it, for example `claude`; if nothing matches, the name you typed is offered as the model, for one the list does not have. The key is saved to `~/.config/force/credentials.json`, readable only by you. A key already set in your shell, such as `OPENROUTER_API_KEY`, is used first. Setting `FORCE_MODEL` overrides the model for one run.
 
-Saved keys are passed to agent steps only. Script steps never see them.
+A key is used by Force itself to call the model. It is never given to a script, or to the commands an agent runs.
 
 With no key set, or with `--simulate`, the agent step uses the prepared output in `simulated/<step-id>.json` next to the workflow (`simulated/<step-id>-2.json` for a second attempt after a send-back, if present). The run log and the report both say so.
 
@@ -69,12 +71,12 @@ With no key set, or with `--simulate`, the agent step uses the prepared output i
 
 | Command | Does |
 |---|---|
-| `force` | Opens the home screen: pick, create, edit and run workflows |
+| `force` | Opens the home screen: pick, create, edit and run workflows. `--dir <folder>` on any command uses that folder in place of your Force folder |
 | `force import <file>` | Converts a Mediforce workflow so it runs on Force, and reports what changed |
 | `force settings` | Opens the preferences screen (`--show` prints them instead) |
-| `force reset` | Deletes your settings and past runs so Force starts fresh (`--keep-runs`, `--yes`) |
+| `force reset` | Deletes your settings, your saved key and the past runs in your Force folder, so Force starts fresh (`--keep-runs`, `--yes`). Workflows are left alone |
 | `force docs` | Opens this guide in your browser |
-| `force example [name]` | Lists the bundled examples, or copies one into your folder ready to run |
+| `force example [name]` | Lists the bundled examples, or copies one into your Force folder ready to run |
 | `force folders` | Lists the folders workflows are kept in; `force folders forget <name>` drops one from the list |
 | `force skills` | Lists the skills Force can find and whether their tools are installed (`--workflow <file>`) |
 | `force skills install [name]` | Downloads and installs the tools a skill needs, after asking (`--yes`) |
@@ -84,6 +86,8 @@ With no key set, or with `--simulate`, the agent step uses the prepared output i
 | `force report <run-folder>` | Rebuilds the HTML report |
 
 ## What a run leaves behind
+
+Runs are kept in the folder their workflow lives in, so for a workflow in your Force folder:
 
 ```
 ~/Force/.force/runs/<run-id>/
@@ -110,7 +114,7 @@ Press `ctrl+n` on the home screen.
 
 ![The shortcuts for the panel you are in](screenshots/shortcuts.svg)
 
-`ctrl+s` saves a new workflow into its own folder, with the workflow file and a prepared agent output, so it runs straight away even with no model key. Workflows made elsewhere, such as imported ones, show in the list and can be run but not edited there.
+`ctrl+s` saves a new workflow into its own folder, with the workflow file and a prepared agent output, so it runs straight away even with no model key. A workflow written by hand or by another tool shows in the list and can be run, but can only be edited there if every step is one the designer has a form for. Imported workflows usually are.
 
 ## Branching
 
@@ -271,7 +275,7 @@ Two things differ by system. Agent commands are run with `bash`, so on Windows t
 
 An agent step can list the fields its reply must have, as `agent.outputSchema` in the workflow file. This is the same field Mediforce uses. In the designer, an agent step's form has a "What it must return" box, one field per line as `name (type): what it is`, and the AI fills it in when it draws a workflow.
 
-Force checks every agent reply before the run continues: the listed fields must be there with the right types, and `confidence` (0 to 1) and `confidence_rationale` are always required. Models that support a fixed reply shape are given it up front. If a reply does not fit, the model is told what was wrong and gets one more try; after that the step fails with the reason.
+Force checks every agent reply before the run continues: the listed fields must be there with the right types, and `confidence` (0 to 1) and `confidence_rationale` are always required. If a reply does not fit, the model is told what was wrong and gets one more try; after that the step fails with the reason.
 
 ## Bringing a workflow from Mediforce
 
@@ -283,7 +287,7 @@ force import path/to/workflow.wd.json
 
 Keep the workflow's skills in a `skills/` folder beside the file, or one level up, which is where a Mediforce app keeps them. Force copies them into the new folder and tells you whether their tools are installed, with the command to install them if not.
 
-When nothing would be lost, the result opens in the designer like a workflow made in Force, so you can edit it. Each step lands in one of four groups:
+When every step is one the designer has a form for, the result opens in the designer like a workflow made in Force, so you can edit it. The report lists anything left out on the way, such as a step's own model. Each step lands in one of four groups:
 
 - **Runs as is:** file-upload steps, review steps, inline scripts, commands that need no container, and agent steps, which keep their prompt and skills. A step that uses a registered agent gets the skills found beside the file.
 - **Runs with less:** an agent step loses tool servers and its container image. Its commands run on your machine, so its skill's tools must be installed here.
