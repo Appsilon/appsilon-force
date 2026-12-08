@@ -4,6 +4,7 @@ import asyncio
 import json
 import re
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -1133,3 +1134,43 @@ def test_importing_an_upload_agent_review_workflow_gives_an_editable_one_with_it
     with_form = {**workflow, "steps": [{"id": "intake", "name": "Intake", "executor": "human", "params": [{"name": "study"}]}, *workflow["steps"][1:]],
                  "transitions": [{"from": "intake", "to": "validate"}, *workflow["transitions"][1:]]}
     assert import_workflow(with_form, ["cdisc-core"]).editable is False
+
+
+def test_a_run_still_working_when_force_is_quit_carries_on_and_waits_for_review(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for variable in ("FORCE_MODEL", "OPENROUTER_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY"):
+        monkeypatch.delenv(variable, raising=False)
+    monkeypatch.setenv("FORCE_CONFIG_DIR", str(tmp_path / "config"))
+    slow = 'import json, os, time\nfrom pathlib import Path\ntime.sleep(1)\n(Path(os.environ["FORCE_OUTPUT_DIR"]) / "result.json").write_text(json.dumps({"ok": True}))\n'
+    draft = Draft(title="Slow", steps=[
+        DraftStep(kind="script", name="Slow Step", script=slow), DraftStep(kind="agent", name="Write", prompt="p"), DraftStep(kind="review", name="Check"),
+    ])
+    write_workflow(tmp_path / "slow", to_workflow(draft))
+
+    async def start_and_quit() -> str:
+        app = _home(tmp_path)
+        async with app.run_test(size=(130, 44)) as pilot:
+            await pilot.pause()
+            await pilot.press("down", "ctrl+r")
+            await pilot.pause(0.3)
+            await pilot.press("escape")
+            await pilot.pause()
+            warning = str(app.screen.query_one(".quiet").render())
+            await pilot.press("q")
+            await pilot.pause()
+            return warning
+
+    async def reopen() -> list[str]:
+        app = _home(tmp_path)
+        async with app.run_test(size=(130, 44)) as pilot:
+            await pilot.pause()
+            return [f"{run.title}: {run.step.name}" for run in app.runs]
+
+    warning = asyncio.run(start_and_quit())
+    assert "carry on" in warning
+    run_dir = next((tmp_path / ".force" / "runs").iterdir())
+    for _ in range(100):
+        if (run_dir / "state.json").exists():
+            break
+        time.sleep(0.05)
+    assert json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))["status"] == "waiting"
+    assert asyncio.run(reopen()) == ["Slow: Check"]

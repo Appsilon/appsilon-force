@@ -895,13 +895,22 @@ class HomeApp(ForceApp[None]):
         self.push_screen(SkillsScreen(path.parent))
         return False
 
+    def _tell(self, update: Callable[..., Any], *details: Any) -> None:
+        """Show a run's news on screen. After Force is quit there is no screen, and the run carries on without it."""
+        try:
+            if self.is_running:
+                self.call_from_thread(update, *details)
+        except BaseException:
+            if self.is_running:
+                raise
+
     @work(thread=True)
     def _execute(self, run: Run, definition: Any, definition_hash: str, values: dict[str, Any], resume_from: Path | None = None) -> None:
         shared: dict[str, Any] = dict(
             simulate=False,
             reviewer=reviewer_name(self.settings),
             model_override=str(self.settings["model"]),
-            on_progress=lambda event, step, details: self.call_from_thread(self._progress, run, event, step, details),
+            on_progress=lambda event, step, details: self._tell(self._progress, run, event, step, details),
             ask_verdict=lambda step, payload: self._decision_or_pause(run),
         )
         try:
@@ -912,7 +921,7 @@ class HomeApp(ForceApp[None]):
                 run_dir = run_workflow(definition=definition, definition_hash=definition_hash, workflow_path=run.path,
                                        runs_dir=self.root / ".force" / "runs", workflow_input=values, **shared)
             if (run_dir / "state.json").exists():
-                self.call_from_thread(self._needs_review, run, run_dir)
+                self._tell(self._needs_review, run, run_dir)
                 return
             lookup = {
                 step.id: {"name": step.name, "description": step.description, "executor": step.executor}
@@ -921,9 +930,9 @@ class HomeApp(ForceApp[None]):
             report_path = write_report(run_dir, lookup)
             status = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))["status"]
         except Exception as error:
-            self.call_from_thread(self._finished, run, None, f"failed: {error}")
+            self._tell(self._finished, run, None, f"failed: {error}")
             return
-        self.call_from_thread(self._finished, run, report_path, status)
+        self._tell(self._finished, run, report_path, status)
 
     async def _progress(self, run: Run, event: str, step: Step, details: dict[str, Any]) -> None:
         if event == "started":
@@ -1086,7 +1095,7 @@ class HomeApp(ForceApp[None]):
             details.append(f"Not saved: {', '.join(unsaved)}.")
             choices.append(("save all and quit", "s", "save"))
         if working > 0:
-            details.append(f"{working} run{'s are' if working != 1 else ' is'} mid-step and will be lost. Runs waiting for you are kept.")
+            details.append(f"{working} run{'s are' if working != 1 else ' is'} still working. {'They' if working != 1 else 'It'} will carry on after you quit and wait for your review, and this terminal stays busy until then.")
         choices.append(("quit without saving" if len(unsaved) > 0 else "quit", "q", "quit"))
 
         async def answered(choice: str | None) -> None:
