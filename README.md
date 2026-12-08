@@ -14,7 +14,7 @@ uv tool install --editable .
 force
 ```
 
-The first run asks for your name and which model to use. Without a model key, agent steps use prepared replies, so you can try everything first.
+The first run asks for your name and which model to use. Workflows and runs are kept in `~/Force`; change that in `force settings`, or use another folder once with `force --dir <folder>`. Without a model key, agent steps use prepared replies, so you can try everything first.
 
 ## What it does
 
@@ -34,10 +34,10 @@ force example lab-value-check
 ```
 
 ```bash
-force run lab-value-check/workflow.wd.json --set labs=labs.csv
+force
 ```
 
-`force example` on its own lists the bundled examples. Each comes with sample data.
+Pick "Lab Value Check", press `ctrl+r`, type `labs.csv` and press `ctrl+s`. `force example` on its own lists the bundled examples. Each comes with sample data.
 
 ## Commands
 

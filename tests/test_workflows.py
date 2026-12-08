@@ -166,7 +166,7 @@ def test_preferences_screen_saves_what_was_chosen(monkeypatch: pytest.MonkeyPatc
     outcome = asyncio.run(drive())
 
     assert outcome is not None
-    assert outcome["settings"] == {"reviewer_name": "Grace", "theme": "light", "model": "openrouter/beta", "open_report": True}
+    assert outcome["settings"] == {"reviewer_name": "Grace", "theme": "light", "model": "openrouter/beta", "open_report": True, "directory": "~/Force"}
     assert outcome["api_key"] is None
 
     async def narrow(typed: str) -> tuple[list[str], str]:
@@ -1121,7 +1121,7 @@ def test_importing_an_upload_agent_review_workflow_gives_an_editable_one_with_it
     }
     (source / "cdisc.wd.json").write_text(json.dumps(workflow), encoding="utf-8")
 
-    outcome = CliRunner().invoke(cli, ["import", str(source / "cdisc.wd.json")])
+    outcome = CliRunner().invoke(cli, ["--dir", str(tmp_path), "import", str(source / "cdisc.wd.json")])
     assert outcome.exit_code == 0, outcome.output
     folder = tmp_path / "cdisc-core-validation"
     assert (folder / "skills" / "cdisc-core" / "SKILL.md").exists() and (folder / "import-report.md").exists()

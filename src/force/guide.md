@@ -16,12 +16,14 @@ force
 
 `force` on its own opens the home screen:
 
-- **Left:** your workflows in the current folder, with "+ new workflow" at the top. Move up and down to swap between them.
+- **Left:** the workflows in your Force folder, with "+ new workflow" at the top. Move up and down to swap between them.
 - **Middle:** the steps of the workflow you picked, or a run and what it needs from you.
 - **Right:** "waiting for you", the runs that have stopped at a human step. Pick one to read the work and approve it, send it back or reject it. Runs that are still working or have finished are listed there too, dimmed.
 - **Bottom:** the shortcuts for the panel you are in. Press `?` for the full list.
 
 ![The home screen, with a branching workflow open](screenshots/home.svg)
+
+Force keeps your workflows and their runs in one folder, `~/Force` unless you change it in `force settings`, so you see the same list wherever you open it. To work in another folder for one command, such as a project that carries its own workflows, add `--dir`: `force --dir .` uses the folder you are in, and `force --dir ~/study-12 example lab-value-check` copies an example there. Files you name when a run starts are still looked up from the folder you are in.
 
 Shortcuts follow the panel: with the workflow list in focus you get run, new, edit, duplicate, ask AI, inputs, title and delete workflow; with the steps in focus you get edit, add, duplicate, move and delete step; with a run in focus you get your decision keys. A key from another panel does nothing.
 
@@ -79,7 +81,7 @@ With no key set, or with `--simulate`, the agent step uses the prepared output i
 ## What a run leaves behind
 
 ```
-.force/runs/<run-id>/
+~/Force/.force/runs/<run-id>/
   manifest.json   workflow hash, package versions, models used
   audit.jsonl     one event per line, each carrying the hash of the one before
   steps/<step-id>-<attempt>/   input.json, result.json, logs

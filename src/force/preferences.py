@@ -49,6 +49,8 @@ class PreferencesScreen(ModalScreen[dict[str, Any] | None]):
             yield brand("preferences")
             yield Static("your name, recorded on every review decision", classes="field")
             yield Input(value=str(self.settings.get("reviewer_name", "")), id="reviewer-name")
+            yield Static("folder your workflows and runs are kept in", classes="field")
+            yield Input(value=str(self.settings.get("directory", "~/Force")), id="directory")
             yield Static("theme", classes="field")
             yield Select(
                 [("Dark", "dark"), ("Light", "light")],
@@ -153,6 +155,7 @@ class PreferencesScreen(ModalScreen[dict[str, Any] | None]):
             {
                 "settings": {
                     "reviewer_name": self.query_one("#reviewer-name", Input).value.strip(),
+                    "directory": self.query_one("#directory", Input).value.strip() or "~/Force",
                     "theme": str(self.query_one("#theme", Select).value),
                     "model": model,
                     "open_report": self.query_one("#open-report", Switch).value,

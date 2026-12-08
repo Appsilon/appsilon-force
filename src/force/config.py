@@ -15,6 +15,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "theme": "light",
     "model": "",
     "open_report": True,
+    "directory": "~/Force",
 }
 
 
@@ -96,6 +97,11 @@ def needs_setup(config: dict[str, Any]) -> bool:
 
 def get_settings(config: dict[str, Any]) -> dict[str, Any]:
     return {**DEFAULT_SETTINGS, **config.get("settings", {})}
+
+
+def get_directory(settings: dict[str, Any]) -> Path:
+    """The folder workflows and their runs are kept in, unless a command is told to use another."""
+    return Path(str(settings.get("directory") or DEFAULT_SETTINGS["directory"])).expanduser().resolve()
 
 
 def default_reviewer_name() -> str:

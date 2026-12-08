@@ -17,6 +17,7 @@ from force.brand import GREEN, print_banner
 from force.config import (
     apply_credentials,
     default_reviewer_name,
+    get_directory,
     get_app_version,
     get_config_path,
     get_credentials_path,
@@ -56,7 +57,9 @@ def _show_version(requested: bool) -> None:
 def _startup(
     context: typer.Context,
     show_version: bool = typer.Option(False, "--version", callback=_show_version, is_eager=True, help="Show the version"),
+    directory: Optional[Path] = typer.Option(None, "--dir", help="Use this folder for workflows and runs this time, in place of your Force folder"),
 ) -> None:
+    context.obj = directory
     apply_credentials()
     if context.invoked_subcommand is None and not _is_interactive():
         typer.echo(context.get_help())
@@ -67,7 +70,7 @@ def _startup(
     if needs_setup(config):
         _first_run(config)
     if context.invoked_subcommand is None:
-        _open_home()
+        _open_home(_folder(context))
 
 
 def _first_run(config: dict[str, Any]) -> None:
@@ -80,13 +83,20 @@ def _first_run(config: dict[str, Any]) -> None:
     save_preferences(outcome if outcome is not None else {"settings": starting, "api_key": None})
 
 
-def _open_home() -> None:
+def _folder(context: typer.Context) -> Path:
+    """The folder in use: the one given with --dir, or the Force folder from your settings."""
+    chosen = context.find_root().obj
+    return Path(chosen).expanduser().resolve() if chosen is not None else get_directory(get_settings(load_config()))
+
+
+def _open_home(root: Path) -> None:
     from force.ai import generate_draft, generation_model
     from force.app import HomeApp
 
+    root.mkdir(parents=True, exist_ok=True)
     model = generation_model(get_settings(load_config()))
     generator = None if model is None else (lambda request, previous: generate_draft(request, previous, model))
-    HomeApp(generator=generator, model_label=model or "").run()
+    HomeApp(root=root, generator=generator, model_label=model or "").run()
 
 
 def _load_or_exit(file: Path) -> tuple[WorkflowDefinition, str]:
@@ -149,8 +159,9 @@ def docs(
 
 @app.command()
 def example(
+    context: typer.Context,
     name: Optional[str] = typer.Argument(None, help="Which example to copy; leave out to list them"),
-    folder: Optional[Path] = typer.Option(None, "--folder", help="Where to put it (defaults to a folder named after the example)"),
+    folder: Optional[Path] = typer.Option(None, "--folder", help="Where to put it (defaults to a folder named after the example, in your Force folder)"),
 ) -> None:
     """List the bundled example workflows, or copy one into your folder ready to run."""
     from force.examples import EXAMPLES, find_example, write_example
@@ -164,7 +175,7 @@ def example(
     if chosen is None:
         console.print(f"No example called '{name}'. Run 'force example' to list them.")
         raise typer.Exit(1)
-    target = folder or Path(chosen.slug)
+    target = folder or _folder(context) / chosen.slug
     if target.exists() and any(target.iterdir()):
         console.print(f"{target} already exists and is not empty. Choose another place with --folder.")
         raise typer.Exit(1)
@@ -172,7 +183,7 @@ def example(
     values = " ".join(f'--set {key}="{value}"' for key, value in chosen.try_with.items())
     console.print(f"Wrote {chosen.draft.title} to {target}.")
     console.print(f"Run it with: force run {workflow_path} {values}")
-    console.print("Or run 'force' here to see it on the home screen.")
+    console.print("Or run 'force' to see it on the home screen.")
 
 
 skills_app = typer.Typer(help="See the skills Force can find, and install the tools they need.", invoke_without_command=True)
@@ -246,12 +257,14 @@ def skills_install(
 
 @app.command()
 def reset(
-    runs_dir: Path = typer.Option(Path(".force/runs"), "--runs-dir", help="The run folders to delete"),
+    context: typer.Context,
+    runs_dir: Optional[Path] = typer.Option(None, "--runs-dir", help="The run folders to delete (defaults to those in your Force folder)"),
     keep_runs: bool = typer.Option(False, "--keep-runs", help="Delete the settings only"),
     assume_yes: bool = typer.Option(False, "--yes", "-y", help="Do not ask before deleting"),
 ) -> None:
     """Delete your settings, saved keys and past runs, so Force starts fresh."""
     targets = [path for path in (get_config_path(), get_credentials_path()) if path.exists()]
+    runs_dir = runs_dir or _folder(context) / ".force" / "runs"
     if keep_runs is False and runs_dir.exists():
         targets.append(runs_dir.resolve())
     if len(targets) == 0:
@@ -275,8 +288,9 @@ def reset(
 
 @app.command("import")
 def import_command(
+    context: typer.Context,
     file: Path = typer.Argument(..., help="A Mediforce workflow definition file"),
-    output: Optional[Path] = typer.Option(None, "--output", "-o", help="The folder to write the Force workflow into (defaults to one named after it)"),
+    output: Optional[Path] = typer.Option(None, "--output", "-o", help="The folder to write the Force workflow into (defaults to one named after it, in your Force folder)"),
 ) -> None:
     """Convert a Mediforce workflow into a folder Force can run, with its skills, and report what changed."""
     from force.agentic import find_skills
@@ -288,7 +302,7 @@ def import_command(
     beside = [name for name, skill in found.items() if skill.beside_workflow]
     result = import_workflow(json.loads(file.read_text(encoding="utf-8")), beside)
     converted = result.workflow
-    folder = output if output is not None else Path(str(converted["name"]))
+    folder = output if output is not None else _folder(context) / str(converted["name"])
     if folder.exists() and any(folder.iterdir()):
         console.print(f"{folder} already exists and is not empty. Choose another place with --output.")
         raise typer.Exit(1)
@@ -361,7 +375,7 @@ def import_command(
             console.print(f"Skill {name}: copied, and its tools are installed.")
         else:
             console.print(f"Skill {name}: copied. Install its tools with: [bold]force skills --workflow {output_path} install {name}[/bold]")
-    console.print("It opens in the designer: run [bold]force[/bold] here." if result.editable else "It is run-only on the home screen.")
+    console.print("It opens in the designer: run [bold]force[/bold]." if result.editable else "It is run-only on the home screen.")
     console.print(f"Run it with: [bold]force run {output_path}[/bold]")
 
 
@@ -398,15 +412,17 @@ def validate(file: Path = typer.Argument(..., help="Workflow definition file")) 
 
 @app.command()
 def run(
+    context: typer.Context,
     file: Path = typer.Argument(..., help="Workflow definition file"),
     values: Optional[list[str]] = typer.Argument(None, help="Input values, in the order the workflow lists them"),
     input_file: Optional[Path] = typer.Option(None, "--input", help="JSON file passed to the run as its input"),
     assignments: Optional[list[str]] = typer.Option(None, "--set", help="One input as name=value (repeatable)"),
     simulate: bool = typer.Option(False, "--simulate", help="Use prepared agent output and call no model"),
-    runs_dir: Path = typer.Option(Path(".force/runs"), "--runs-dir", help="Where run folders are written"),
+    runs_dir: Optional[Path] = typer.Option(None, "--runs-dir", help="Where run folders are written (defaults to your Force folder)"),
     open_report: Optional[bool] = typer.Option(None, "--open/--no-open", help="Open the audit report when done"),
 ) -> None:
     """Run a workflow, stopping at each human review, and write the audit report."""
+    runs_dir = runs_dir or _folder(context) / ".force" / "runs"
     definition, definition_hash = _load_or_exit(file)
     current = get_settings(load_config())
     print_banner(console, get_app_version())

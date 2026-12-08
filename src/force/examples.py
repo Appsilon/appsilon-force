@@ -175,7 +175,7 @@ def _rule_text(step: DraftStep, route: Any) -> str:
 def gallery_markdown() -> str:
     """The examples as a section of the guide, written from the same workflows 'force example' copies out."""
     parts = [
-        "Each example is a complete workflow that ships with Force. Copy one into your folder and it runs at once, "
+        "Each example is a complete workflow that ships with Force. Copy one into your Force folder and it runs at once, "
         "with sample data and a prepared agent reply, so you need no model key to try it. "
         "`force example` on its own lists them."
     ]
@@ -185,7 +185,7 @@ def gallery_markdown() -> str:
         parts.append(f"### {draft.title}")
         parts.append(example.summary)
         parts.append(f"```bash\nforce example {example.slug}\n```")
-        parts.append(f"```bash\nforce run {example.slug}/workflow.wd.json {values}\n```")
+        parts.append(f"Then open `force`, pick it and press `ctrl+r`. When it asks, give: {values.replace('--set ', '')}.")
         parts.append(f"**Or describe it to the AI:** {example.prompt}")
         asks = ", ".join(f"`{entry.name}` ({entry.description})" for entry in draft.inputs)
         parts.append(f"**Asks for:** {asks}")
