@@ -95,6 +95,21 @@ def run_script(step: Step, context: StepContext) -> StepOutcome:
     return StepOutcome(result=result, details={"command": command})
 
 
+def _at_home(script: str, context: StepContext) -> str:
+    """Point a script written for Mediforce's container at this run's folder.
+
+    There, a script reads /output/input.json, which holds the step before's result (or what the run was given, for
+    the first step), and writes to /output. Here both live in the step's own folder.
+    """
+    if "/output" not in script:
+        return script
+    earlier = context.inputs.get("steps", {})
+    handed = {**context.inputs.get("input", {}), **earlier.get(context.reviewed_step_id or "", {}), "steps": earlier}
+    handed_path = context.step_dir / "mediforce-input.json"
+    handed_path.write_text(json.dumps(handed, indent=2), encoding="utf-8")
+    return script.replace("/output/input.json", handed_path.as_posix()).replace("/output", context.step_dir.as_posix())
+
+
 def _inline_command(step: Step, context: StepContext) -> str:
     if step.script is None or step.script.inlineScript is None:
         raise StepFailure(f"{step.id}: missing script configuration")
@@ -105,7 +120,7 @@ def _inline_command(step: Step, context: StepContext) -> str:
     if program is None:
         raise StepFailure(f"{step.id}: '{interpreter}' is not installed on this machine")
     script_path = context.step_dir / f"script{extension}"
-    script_path.write_text(step.script.inlineScript, encoding="utf-8")
+    script_path.write_text(_at_home(step.script.inlineScript, context), encoding="utf-8")
     if sys.platform == "win32":
         return subprocess.list2cmdline([program, str(script_path)])
     return f"{shlex.quote(program)} {shlex.quote(str(script_path))}"

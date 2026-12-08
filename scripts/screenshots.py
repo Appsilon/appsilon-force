@@ -104,6 +104,7 @@ async def capture(root: Path) -> Path | None:
         app.screen.query_one("#field-0").value = "events.csv"
         await pilot.press("ctrl+s")
         await settle(app, pilot, "review")
+        await pilot.pause(0.5)
         app.save_screenshot("review.svg", path=str(OUT))
         await pilot.press("a")
         await settle(app, pilot, "finished")

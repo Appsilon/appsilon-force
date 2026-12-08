@@ -289,7 +289,7 @@ Keep the workflow's skills in a `skills/` folder beside the file, or one level u
 
 When every step is one the designer has a form for, the result opens in the designer like a workflow made in Force, so you can edit it. The report lists anything left out on the way, such as a step's own model. Each step lands in one of four groups:
 
-- **Runs as is:** file-upload steps, review steps, inline scripts, commands that need no container, and agent steps, which keep their prompt and skills. A step that uses a registered agent gets the skills found beside the file.
+- **Runs as is:** file-upload steps, review steps, inline scripts, commands that need no container, and agent steps, which keep their prompt and skills. An inline script written for Mediforce reads `/output/input.json` and writes to `/output`; Force points both at the run's own folder, so the script runs unchanged. A step that uses a registered agent gets the skills found beside the file.
 - **Runs with less:** an agent step loses tool servers and its container image. Its commands run on your machine, so its skill's tools must be installed here.
 - **Becomes a manual step:** forms, routing decisions, cowork sessions, built-in actions and container-bound scripts turn into a step where you do the work outside Force and then choose how to continue. A workflow with one of these runs, but is not editable in the designer.
 - **Added by Force:** where Mediforce reviews an agent's work implicitly, Force adds that review as its own step.
@@ -300,6 +300,9 @@ What changes on the way in:
 - **Reviews:** a review that had only approve and send back gains a Reject choice.
 - **Environment:** variables the workflow passes to its commands are kept and filled from your shell. Model settings are left out, because Force uses the model and key in your settings.
 - **Roles:** dropped. Whoever runs Force is the reviewer.
+- **Inputs:** kept, so Force asks for them when a run starts.
+
+If the file you import sits loose in a folder Force lists, only the imported copy is shown, not both.
 
 The import also prints, and saves in the report:
 

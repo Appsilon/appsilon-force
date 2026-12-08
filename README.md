@@ -7,14 +7,14 @@ AI workflows with a person in the lead, on your own machine. No server, no datab
 ## Install and run
 
 ```bash
-uv tool install --editable .
+uv tool install git+https://github.com/Appsilon/appsilon-force
 ```
 
 ```bash
 force
 ```
 
-The first run asks for your name and which model to use. Workflows and runs are kept in `~/Force`; change that in `force settings`, or use another folder once with `force --dir <folder>`. Without a model key, agent steps use prepared replies, so you can try everything first.
+The first run asks for your name and which model to use. Workflows and runs are kept in `~/Force`; change that in `force settings`. `force --dir <folder>` uses another folder, and Force lists its workflows from then on. Without a model key, agent steps use prepared replies, so you can try everything first.
 
 ## What it does
 
@@ -22,8 +22,9 @@ The first run asks for your name and which model to use. Workflows and runs are 
 - **You decide:** a run stops at each review and waits. Approve, send back with a comment, or reject.
 - **Describe it or build it:** tell the AI what you want and it draws the workflow, or add steps by hand.
 - **Skills:** give an agent step a skill and it runs commands, uses files and calls APIs, with every action recorded.
+- **Runs in the background:** quit and your terminal is free at once; the run carries on and waits for your review.
 - **An audit record:** each run leaves a tamper-evident trail and a self-contained HTML report.
-- **Mediforce workflows:** `force import` brings one in, with its skills, as a workflow you can run and edit.
+- **Mediforce workflows:** `force import` brings one in, with its skills, as a workflow you can run, and edit when its steps allow.
 
 ![The audit report](src/force/screenshots/report.png)
 
@@ -57,6 +58,10 @@ Pick "Lab Value Check", press `ctrl+r`, type `labs.csv` and press `ctrl+s`. `for
 `force docs` opens the guide in your browser. It is built from [src/force/guide.md](src/force/guide.md); edit that file when behaviour changes.
 
 ## Develop
+
+```bash
+uv tool install --editable .
+```
 
 ```bash
 uv run pytest -q

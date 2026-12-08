@@ -17,7 +17,6 @@ STOPPED_STEP_ID = "stopped"
 CONTAINER_FIELDS = ("image", "dockerfile", "repo")
 DROPPED_TOP_LEVEL = {
     "roles": "roles (Force has one reviewer)",
-    "triggerInput": "trigger inputs",
     "triggers": "triggers",
     "workspace": "the run workspace",
 }
@@ -130,7 +129,7 @@ class _Importer:
                 {**_base(step), "executor": "script", "script": {"inlineScript": inline, "runtime": config["runtime"]}}
             )
             if "/output" in inline:
-                self._note(step, REDUCED, "the script writes to /output; on Force it must write to $FORCE_OUTPUT_DIR")
+                self._note(step, RUNS, "an inline script runs on this machine; its /output paths are pointed at the run's own folder")
             else:
                 self._note(step, RUNS, "an inline script runs on this machine")
             return
@@ -328,8 +327,9 @@ class _Importer:
         unconditional_sources: set[str] = set()
         for transition in self.transitions:
             condition = transition.get("when")
+            decided_by_a_person = len(self.steps_by_id.get(transition["from"], {}).get("verdicts") or {}) > 0
             if condition is None:
-                if transition["from"] in unconditional_sources:
+                if decided_by_a_person is False and transition["from"] in unconditional_sources:
                     self.warnings.append(
                         f"Fan-out is not supported on Force. In Mediforce, '{transition['from']}' starts several "
                         f"steps at once; Force follows only the first, so the branch to '{transition['to']}' was dropped."
@@ -351,7 +351,7 @@ class _Importer:
             general.append(f"Left out, because Force has no use for them: {', '.join(dropped)}.")
 
         result: dict[str, Any] = {"name": self.source.get("name", "imported-workflow")}
-        for key in ("namespace", "title", "description"):
+        for key in ("namespace", "title", "description", "triggerInput"):
             if key in self.source:
                 result[key] = self.source[key]
         env = {key: value for key, value in (self.source.get("env") or {}).items() if key not in MODEL_SETTINGS}

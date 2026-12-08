@@ -1308,3 +1308,46 @@ def test_a_background_run_that_died_is_shown_as_failed_and_a_long_dead_one_is_no
     on_opening, log = asyncio.run(drive())
     assert on_opening == ["just-died: running"]
     assert any("stopped without saying why" in line for line in log)
+
+
+def test_a_mediforce_script_using_output_paths_runs_and_its_source_is_not_listed_beside_its_import(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from typer.testing import CliRunner
+
+    from force.app import find_workflows
+    from force.cli import app as cli
+    from force.definition import load_definition
+    from force.engine import run_workflow
+
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
+    monkeypatch.setenv("FORCE_CONFIG_DIR", str(tmp_path / "config"))
+    first = "import json\ndata = json.load(open('/output/input.json'))\njson.dump({'doubled': data['number'] * 2}, open('/output/result.json', 'w'))\n"
+    second = "import json\ndata = json.load(open('/output/input.json'))\njson.dump({'seen': data['doubled'], 'given': data['number']}, open('/output/result.json', 'w'))\n"
+    source = {
+        "name": "doubler", "title": "Doubler", "triggerInput": [{"name": "number", "type": "number", "required": True}],
+        "steps": [
+            {"id": "double", "name": "Double", "executor": "script", "plugin": "script-container", "script": {"inlineScript": first, "runtime": "python"}},
+            {"id": "echo", "name": "Echo", "executor": "script", "plugin": "script-container", "script": {"inlineScript": second, "runtime": "python"}},
+            {"id": "done", "name": "Done", "type": "terminal", "executor": "human"},
+        ],
+        "transitions": [{"from": "double", "to": "echo"}, {"from": "echo", "to": "done"}],
+    }
+    (tmp_path / "loose.wd.json").write_text(json.dumps(source), encoding="utf-8")
+    assert [path.name for path in find_workflows(tmp_path)] == ["loose.wd.json"]
+
+    outcome = CliRunner().invoke(cli, ["--dir", str(tmp_path), "import", str(tmp_path / "loose.wd.json")])
+    assert outcome.exit_code == 0, outcome.output
+    path = tmp_path / "doubler" / "workflow.wd.json"
+    assert find_workflows(tmp_path) == [path]
+    assert [entry["name"] for entry in json.loads(path.read_text(encoding="utf-8"))["triggerInput"]] == ["number"]
+
+    reviewed = {**source, "steps": [*source["steps"][:2], {"id": "check", "name": "Check", "type": "decision", "executor": "human", "verdicts": {
+        "approve": {"target": "done"}, "again": {"target": "double"}}}, source["steps"][2]],
+        "transitions": [{"from": "double", "to": "echo"}, {"from": "echo", "to": "check"}, {"from": "check", "to": "done"}, {"from": "check", "to": "double"}]}
+    assert not any("Fan-out" in warning for warning in import_workflow(reviewed).warnings)
+
+    definition, definition_hash = load_definition(path)
+    run_dir = run_workflow(definition, definition_hash, path, tmp_path / "runs", {"number": 21}, True, "tester", "", lambda kind, step, payload: None)
+    assert json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))["status"] == "done"
+    last = next(run_dir.glob("steps/echo*-1/result.json"))
+    assert json.loads(last.read_text(encoding="utf-8")) == {"seen": 42, "given": 21}

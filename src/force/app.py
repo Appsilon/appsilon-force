@@ -176,8 +176,17 @@ def waiting_review(run_dir: Path) -> tuple[WorkflowDefinition, Step, dict[str, A
 
 
 def find_workflows(root: Path) -> list[Path]:
-    found = [*root.glob("*.wd.json"), *root.glob("*/*.wd.json")]
+    found = [*[path for path in root.glob("*.wd.json") if _imported_beside(path) is False], *root.glob("*/*.wd.json")]
     return sorted(path for path in found if not any(part.startswith(".") for part in path.relative_to(root).parts))
+
+
+def _imported_beside(loose_file: Path) -> bool:
+    """Whether a workflow file lying loose in a folder has been imported into a folder of its own beside it, so it is not listed twice."""
+    try:
+        name = str(json.loads(loose_file.read_text(encoding="utf-8")).get("name", ""))
+    except (OSError, ValueError):
+        return False
+    return name != "" and (loose_file.parent / name / "workflow.wd.json").exists()
 
 
 def workflow_title(path: Path) -> str:
