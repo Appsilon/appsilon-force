@@ -206,9 +206,6 @@ class HomeApp(ForceApp[None]):
         root: Path | None = None,
         generator: Generator | None = None,
         model_label: str = "",
-        start_new: bool = False,
-        initial_prompt: str = "",
-        new_folder: Path | None = None,
         theme_name: str | None = None,
     ) -> None:
         self.settings = get_settings(load_config())
@@ -216,9 +213,6 @@ class HomeApp(ForceApp[None]):
         self.root = (root or Path.cwd()).resolve()
         self.generator = generator
         self.model_label = model_label
-        self.start_new = start_new
-        self.initial_prompt = initial_prompt
-        self.new_folder = new_folder
         self.paths: list[Path] = []
         self.path: Path | None = None
         self.draft: Draft | None = Draft()
@@ -265,12 +259,9 @@ class HomeApp(ForceApp[None]):
 
     async def on_mount(self) -> None:
         self.paths = find_workflows(self.root)
-        first = None if self.start_new is True or len(self.paths) == 0 else self.paths[0]
         self._restore_runs()
-        await self._list_workflows(first)
+        await self._list_workflows(self.paths[0] if len(self.paths) > 0 else None)
         self.query_one("#workflows").focus()
-        if self.start_new is True and self.generator is not None:
-            self._open_prompt(first_time=True)
 
     def _restore_runs(self) -> None:
         for run_dir in waiting_runs(self.root / ".force" / "runs"):
@@ -777,8 +768,7 @@ class HomeApp(ForceApp[None]):
             self._open_prompt(first_time=len(self.draft.steps) == 0)
 
     def _open_prompt(self, first_time: bool, text: str | None = None) -> None:
-        starting_text = (self.initial_prompt if first_time is True else "") if text is None else text
-        self.push_screen(PromptScreen(first_time, starting_text), self._on_prompt)
+        self.push_screen(PromptScreen(first_time, text or ""), self._on_prompt)
 
     def _skills_dir(self) -> Path:
         return self.path.parent if self.path is not None else self.root
@@ -1069,12 +1059,11 @@ class HomeApp(ForceApp[None]):
         return True
 
     def _new_folder(self, name: str) -> Path:
-        folder = self.new_folder or self.root / name
+        folder = self.root / name
         suffix = 2
         while folder.exists():
             folder = folder.with_name(f"{name}-{suffix}")
             suffix += 1
-        self.new_folder = None
         return folder
 
     def _leave(self) -> None:

@@ -84,9 +84,11 @@ async def capture(root: Path) -> Path | None:
         await pilot.pause()
         app.save_screenshot("step-form.svg", path=str(OUT))
 
-    app = HomeApp(root=root, generator=lambda request, previous: None, theme_name="light", start_new=True)  # type: ignore[arg-type, return-value]
+    app = HomeApp(root=root, generator=lambda request, previous: None, theme_name="light")  # type: ignore[arg-type, return-value]
     app.title = "force"
     async with app.run_test(size=SIZE) as pilot:
+        await pilot.pause()
+        await pilot.press("ctrl+n")
         await pilot.pause()
         await pilot.press("tab", "down")
         await pilot.pause()

@@ -85,13 +85,13 @@ def _first_run(config: dict[str, Any]) -> None:
     save_preferences(outcome if outcome is not None else {"settings": starting, "api_key": None})
 
 
-def _open_home(start_new: bool = False, prompt: str = "", folder: Optional[Path] = None, manual: bool = False) -> None:
+def _open_home() -> None:
     from force.ai import generate_draft, generation_model
     from force.app import HomeApp
 
-    model = None if manual is True else generation_model(get_settings(load_config()))
+    model = generation_model(get_settings(load_config()))
     generator = None if model is None else (lambda request, previous: generate_draft(request, previous, model))
-    HomeApp(generator=generator, model_label=model or "", start_new=start_new, initial_prompt=prompt, new_folder=folder).run()
+    HomeApp(generator=generator, model_label=model or "").run()
 
 
 def _load_or_exit(file: Path) -> tuple[WorkflowDefinition, str]:
@@ -276,19 +276,6 @@ def reset(
         else:
             target.unlink()
     console.print(f"[{GREEN}]Reset.[/{GREEN}] The next command opens the preferences screen.")
-
-
-@app.command()
-def new(
-    folder: Optional[Path] = typer.Argument(None, help="Folder to create (defaults to the workflow's name)"),
-    manual: bool = typer.Option(False, "--manual", help="Build the workflow by hand, without the AI"),
-    prompt: Optional[str] = typer.Option(None, "--prompt", help="Describe the workflow, to start the AI with"),
-) -> None:
-    """Create a workflow: describe it and let the AI draw it, or build it by hand."""
-    if not _is_interactive():
-        console.print("[red]force new needs a terminal,[/red] because it opens the workflow designer.")
-        raise typer.Exit(1)
-    _open_home(start_new=True, prompt=prompt or "", folder=folder, manual=manual)
 
 
 @app.command("import")

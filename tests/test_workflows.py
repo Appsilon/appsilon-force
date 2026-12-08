@@ -309,6 +309,12 @@ def _home(tmp_path: Path, **options: Any) -> HomeApp:
     return HomeApp(root=tmp_path, theme_name="dark", **options)
 
 
+async def _describe(app: HomeApp, pilot: Any, request: str) -> None:
+    await pilot.press("ctrl+n")
+    await pilot.pause()
+    app.screen.query_one("#request").text = request
+
+
 def test_home_draws_a_workflow_with_the_ai_changes_it_saves_it_and_lists_it(tmp_path: Path) -> None:
     requests: list[tuple[str, bool]] = []
 
@@ -321,9 +327,10 @@ def test_home_draws_a_workflow_with_the_ai_changes_it_saves_it_and_lists_it(tmp_
         return changed
 
     async def drive() -> list[str]:
-        app = _home(tmp_path, generator=fake_generator, start_new=True, initial_prompt="Summarise deviations")
+        app = _home(tmp_path, generator=fake_generator)
         async with app.run_test(size=(130, 44)) as pilot:
             await pilot.pause()
+            await _describe(app, pilot, "Summarise deviations")
             await pilot.press("ctrl+s")
             await app.workers.wait_for_complete()
             await pilot.pause()
@@ -396,9 +403,10 @@ def test_home_explains_a_failed_generation(tmp_path: Path) -> None:
         raise RuntimeError("the model returned no JSON")
 
     async def drive() -> str:
-        app = _home(tmp_path, generator=failing_generator, start_new=True, initial_prompt="Triage events")
+        app = _home(tmp_path, generator=failing_generator)
         async with app.run_test(size=(130, 44)) as pilot:
             await pilot.pause()
+            await _describe(app, pilot, "Triage events")
             await pilot.press("ctrl+s")
             await app.workers.wait_for_complete()
             await pilot.pause()
@@ -768,9 +776,10 @@ def test_a_fork_has_two_branches_at_most_and_the_ai_summary_is_shown_until_you_e
     drawn = SAMPLE_DRAFT.model_copy(deep=True, update={"summary": "It summarises, then a medic reviews."})
 
     async def drive() -> tuple[str, bool, bool]:
-        app = _home(tmp_path, generator=lambda request, previous: drawn, start_new=True, initial_prompt="Triage events")
+        app = _home(tmp_path, generator=lambda request, previous: drawn)
         async with app.run_test(size=(130, 44)) as pilot:
             await pilot.pause()
+            await _describe(app, pilot, "Triage events")
             await pilot.press("ctrl+s")
             await app.workers.wait_for_complete()
             await pilot.pause()
@@ -1057,8 +1066,10 @@ def test_the_create_screen_loads_an_example_from_its_list_and_when_the_ai_names_
     asked = lab.draft.model_copy(deep=True, update={"example": lab.slug})
 
     async def drive() -> tuple[list[str], bool, bool, str]:
-        app = _home(tmp_path, generator=lambda request, previous: asked, start_new=True)
+        app = _home(tmp_path, generator=lambda request, previous: asked)
         async with app.run_test(size=(130, 50)) as pilot:
+            await pilot.pause()
+            await pilot.press("ctrl+n")
             await pilot.pause()
             await pilot.press("tab", "enter")
             await pilot.pause()

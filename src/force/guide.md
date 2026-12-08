@@ -64,7 +64,6 @@ With no key set, or with `--simulate`, the agent step uses the prepared output i
 | Command | Does |
 |---|---|
 | `force` | Opens the home screen: pick, create, edit and run workflows |
-| `force new [folder]` | Opens the home screen on a new workflow: describe it for the AI to draw, or build it by hand (`--manual`, `--prompt`) |
 | `force import <file>` | Converts a Mediforce workflow so it runs on Force, and reports what changed |
 | `force settings` | Opens the preferences screen (`--show` prints them instead) |
 | `force reset` | Deletes your settings and past runs so Force starts fresh (`--keep-runs`, `--yes`) |
@@ -91,18 +90,17 @@ With no key set, or with `--simulate`, the agent step uses the prepared output i
 
 ## Making a workflow
 
-Press `ctrl+n` on the home screen, or run `force new`.
+Press `ctrl+n` on the home screen.
 
 - **Start from an example:** the same screen lists the bundled examples. Tab to the list, pick one and press Enter, and Force copies it into your folder with its sample data. You can also just ask, for example "load the lab value example".
 - **Describe it:** if a model and key are set, it asks what you want in plain words. The AI draws the workflow, shows its steps, and writes a short summary under the title of what it made (or, after `g`, what it changed). The summary stays until you edit the workflow yourself. From there you can save it, press `g` to ask the AI to change it, or edit any step yourself.
-- **Build it by hand:** `force new --manual`, or choosing "build it by hand" at the prompt, starts empty. Add script, agent and review steps, then edit, reorder or delete them. A fourth kind, a files step (`f`), asks for files or a folder when a run starts and copies them into the run, for work done on files you hand over. Every action is one key; press `?` to see them.
+- **Build it by hand:** choosing "build it by hand" at the prompt starts empty. Add script, agent and review steps, then edit, reorder or delete them. A fourth kind, a files step (`f`), asks for files or a folder when a run starts and copies them into the run, for work done on files you hand over. Every action is one key; press `?` to see them.
 
 ![The create screen, with the examples to start from](screenshots/create.svg)
 
 ![Editing a step](screenshots/step-form.svg)
 
 ![The shortcuts for the panel you are in](screenshots/shortcuts.svg)
-- **Start from a sentence:** `force new --prompt "..."` fills in the description for you.
 
 `ctrl+s` saves a new workflow into its own folder, with the workflow file and a prepared agent output, so it runs straight away even with no model key. Workflows made elsewhere, such as imported ones, show in the list and can be run but not edited there.
 
