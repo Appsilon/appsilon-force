@@ -55,6 +55,18 @@ def _located(value: Any, workflow_dir: Path) -> Any:
         return value
 
 
+def new_run_dir(runs_dir: Path, workflow_name: str) -> Path:
+    """Make a run's folder, named for the time and the workflow, with a number added when two start in the same second."""
+    base_id = f"{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')}-{workflow_name}"
+    run_dir = runs_dir.resolve() / base_id
+    number = 2
+    while run_dir.exists():
+        run_dir = runs_dir.resolve() / f"{base_id}-{number}"
+        number += 1
+    run_dir.mkdir(parents=True)
+    return run_dir
+
+
 def run_workflow(
     definition: WorkflowDefinition,
     definition_hash: str,
@@ -66,17 +78,13 @@ def run_workflow(
     model_override: str,
     on_progress: ProgressCallback,
     ask_verdict: Any = None,
+    run_dir: Path | None = None,
 ) -> Path:
     workflow_input = {name: _located(value, workflow_path.resolve().parent) for name, value in workflow_input.items()}
     started_at = datetime.now(timezone.utc)
-    base_id = f"{started_at.strftime('%Y%m%d-%H%M%S')}-{definition.name}"
-    run_id = base_id
-    number = 2
-    while (runs_dir.resolve() / run_id).exists():
-        run_id = f"{base_id}-{number}"
-        number += 1
-    run_dir = runs_dir.resolve() / run_id
-    (run_dir / "steps").mkdir(parents=True)
+    run_dir = run_dir or new_run_dir(runs_dir, definition.name)
+    run_id = run_dir.name
+    (run_dir / "steps").mkdir()
 
     manifest: dict[str, Any] = {
         "runId": run_id,

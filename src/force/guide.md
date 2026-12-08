@@ -33,7 +33,7 @@ Shortcuts follow the panel: with the workflow list in focus you get run, new, ed
 
 You can start several runs and keep working while they wait. Changes to a saved workflow are saved as you make them. Tab, shift+Tab and the left and right arrows move between panels, and the panel you are in has a green border. Tab also moves between fields in a form. On the workflow list, `e` takes you into the steps to edit them, `c` duplicates the selected workflow as `<title> copy`, and `x` deletes it after asking you to confirm; past runs and their reports are kept. On the steps, `c` duplicates the selected step.
 
-Esc quits, after asking: press `q` to confirm or Esc again to stay. If a new workflow has not been saved, the same prompt offers to save everything and quit. A run waiting for your review survives quitting: open Force again in the same folder and it is back in the list, ready for your decision. A run that is still working when you quit carries on: Force closes its screen, the terminal stays busy until the run reaches a review or finishes, and then the run is waiting for you the next time you open Force. Closing the terminal window stops it.
+Esc quits, after asking: press `q` to confirm or Esc again to stay. If a new workflow has not been saved, the same prompt offers to save everything and quit. A run waiting for your review survives quitting: open Force again in the same folder and it is back in the list, ready for your decision. A run that is still working when you quit carries on in the background: your terminal is free at once, the run keeps going even if you close the terminal window, and it is waiting for you the next time you open Force. A run that fails while Force is closed shows as failed in its run folder; you are not told at the moment it happens.
 
 To try a bundled example without the home screen, copy it out and run it:
 
@@ -91,6 +91,7 @@ With no key set, or with `--simulate`, the agent step uses the prepared output i
   audit.jsonl     one event per line, each carrying the hash of the one before
   steps/<step-id>-<attempt>/   input.json, result.json, logs
   report.html
+  progress.jsonl  what the home screen reads to follow a run it started
 ```
 
 ![The audit report a run leaves behind](screenshots/report.png)

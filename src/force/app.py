@@ -33,15 +33,14 @@ from force.draft import (
 )
 from force.agentic import AgentStop, find_skills, skills_for, uses_tools
 from force.audit import read_events
+from force.worker import PROGRESS, start_worker
 from force.examples import find_example, write_example
 from force.skills_ui import SkillsScreen
 from force.definition import WorkflowDefinition
-from force.engine import resume_workflow, run_workflow, waiting_runs
-from force.executors import Paused
+from force.engine import new_run_dir, waiting_runs
 from force.inputs import InputsScreen, collect
 from force.new import write_workflow
 from force.preferences import PreferencesScreen, save_preferences
-from force.report import write_report
 from force.review import _as_markdown, verdict_keys
 from force.themes import THEMES
 from force.ui import ForceApp, Key, Picker, brand
@@ -106,7 +105,8 @@ class Run:
     payload: dict[str, Any] = field(default_factory=dict)
     report_path: Path | None = None
     run_dir: Path | None = None
-    preset: tuple[str, str] | None = None
+    seen: int = 0
+    worker: Any = None
 
 
 class ChoiceScreen(ModalScreen[str | None]):
@@ -263,12 +263,16 @@ class HomeApp(ForceApp[None]):
 
     async def on_mount(self) -> None:
         self.paths = self._workflows()
-        self._restore_runs()
+        self._adopt_waiting_runs()
+        self.set_interval(0.3, self._watch_runs)
         await self._list_workflows(self.paths[0] if len(self.paths) > 0 else None)
         self.query_one("#workflows").focus()
 
-    def _restore_runs(self) -> None:
-        for run_dir in [waiting for place in self.folders.values() for waiting in waiting_runs(place / ".force" / "runs")]:
+    def _adopt_waiting_runs(self) -> bool:
+        """List runs that are stopped at a review and not yet on screen: left from before, or begun by a run in the background."""
+        known = {run.run_dir for run in self.runs}
+        found = [waiting for place in self.folders.values() for waiting in waiting_runs(place / ".force" / "runs") if waiting not in known]
+        for run_dir in found:
             try:
                 manifest = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
                 definition, step, payload = waiting_review(run_dir)
@@ -285,7 +289,10 @@ class HomeApp(ForceApp[None]):
                 if event["type"] == "step.completed":
                     run.log_lines.append(Text.assemble(("› ", "bold"), (definition.step(event["step"]).name, "bold"), ("  done", "dim")))
             run.log_lines.append(Text.assemble(("\n› ", "bold"), (step.name, "bold"), ("  human", "dim")))
+            progress = run_dir / PROGRESS
+            run.seen = len(progress.read_text(encoding="utf-8").split("\n")) - 1 if progress.exists() else 0
             self.runs.append(run)
+        return len(found) > 0
 
 
     def _workflows(self) -> list[Path]:
@@ -876,12 +883,14 @@ class HomeApp(ForceApp[None]):
             if answers is None:
                 return
             values = collect(definition.triggerInput, answers, False)
-            run = Run(title=title, path=path)
+            run = Run(title=title, path=path, run_dir=new_run_dir(folder_of(path, self.folders, self.root) / ".force" / "runs", definition.name))
+            order = {"workflow": str(path), "input": values, "reviewer": reviewer_name(self.settings), "model": str(self.settings["model"])}
+            (run.run_dir / "start.json").write_text(json.dumps(order), encoding="utf-8")
+            run.worker = start_worker(run.run_dir)
             run.log_lines = [Text.assemble((f"{name}: ", "dim"), str(value)) for name, value in values.items()]
             self.runs.append(run)
             await self._view(run)
             self.query_one("#run").focus()
-            self._execute(run, definition, definition_hash, values)
 
         if len(definition.triggerInput) > 0:
             self.push_screen(InputsScreen(title, definition.triggerInput, {}), start)
@@ -902,50 +911,35 @@ class HomeApp(ForceApp[None]):
         self.push_screen(SkillsScreen(path.parent))
         return False
 
-    def _tell(self, update: Callable[..., Any], *details: Any) -> None:
-        """Show a run's news on screen. After Force is quit there is no screen, and the run carries on without it."""
-        try:
-            if self.is_running:
-                self.call_from_thread(update, *details)
-        except BaseException:
-            if self.is_running:
-                raise
+    async def _watch_runs(self) -> None:
+        """Read what each working run's background process has written since the last look, and adopt runs that began waiting."""
+        changed = self._adopt_waiting_runs()
+        for run in [run for run in self.runs if run.state == "running" and run.run_dir is not None]:
+            progress = run.run_dir / PROGRESS
+            lines = progress.read_text(encoding="utf-8").split("\n")[:-1] if progress.exists() else []
+            gone = run.worker is not None and run.worker.poll() is not None
+            for line in lines[run.seen:]:
+                run.seen += 1
+                changed = True
+                note = json.loads(line)
+                if note["event"] == "waiting":
+                    await self._needs_review(run, run.run_dir)
+                elif note["event"] == "ended":
+                    await self._finished(run, Path(note["report"]) if note["report"] else None, note["status"])
+                else:
+                    self._progress(run, note)
+            if gone and run.state == "running" and run.seen == len(lines):
+                changed = True
+                await self._finished(run, None, "failed: the run stopped without saying why")
+        if changed:
+            await self._refresh(None)
 
-    @work(thread=True)
-    def _execute(self, run: Run, definition: Any, definition_hash: str, values: dict[str, Any], resume_from: Path | None = None) -> None:
-        shared: dict[str, Any] = dict(
-            simulate=False,
-            reviewer=reviewer_name(self.settings),
-            model_override=str(self.settings["model"]),
-            on_progress=lambda event, step, details: self._tell(self._progress, run, event, step, details),
-            ask_verdict=lambda step, payload: self._decision_or_pause(run),
-        )
-        try:
-            if resume_from is not None:
-                run_dir = resume_workflow(resume_from, **shared)
-                definition = WorkflowDefinition.model_validate(json.loads((run_dir / "workflow.wd.json").read_text(encoding="utf-8")))
-            else:
-                run_dir = run_workflow(definition=definition, definition_hash=definition_hash, workflow_path=run.path,
-                                       runs_dir=folder_of(run.path, self.folders, self.root) / ".force" / "runs", workflow_input=values, **shared)
-            if (run_dir / "state.json").exists():
-                self._tell(self._needs_review, run, run_dir)
-                return
-            lookup = {
-                step.id: {"name": step.name, "description": step.description, "executor": step.executor}
-                for step in definition.steps
-            }
-            report_path = write_report(run_dir, lookup)
-            status = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))["status"]
-        except Exception as error:
-            self._tell(self._finished, run, None, f"failed: {error}")
-            return
-        self._tell(self._finished, run, report_path, status)
-
-    async def _progress(self, run: Run, event: str, step: Step, details: dict[str, Any]) -> None:
+    def _progress(self, run: Run, note: dict[str, Any]) -> None:
+        event, details = note["event"], note.get("details") or {}
         if event == "started":
             attempt = details.get("attempt", 1)
             suffix = f", attempt {attempt}" if attempt > 1 else ""
-            run.log_lines.append(Text.assemble(("\n› ", "bold"), (step.name, "bold"), (f"  {step.executor}{suffix}", "dim")))
+            run.log_lines.append(Text.assemble(("\n› ", "bold"), (note["name"], "bold"), (f"  {note['executor']}{suffix}", "dim")))
         elif event == "action":
             run.log_lines.append(Text(f"  {details.get('text')}", style="dim"))
         elif event == "failed":
@@ -958,18 +952,10 @@ class HomeApp(ForceApp[None]):
                 notes.append("prepared output, no model key")
             if details.get("confidence") is not None:
                 notes.append(f"confidence {details['confidence']}")
-            verdict = details.get("result", {}).get("verdict") if len(step.verdicts) > 0 else None
+            verdict = details.get("result", {}).get("verdict") if note["decides"] is True else None
             if verdict is not None:
                 notes.append(f"decision: {verdict}")
             run.log_lines.append(Text(f"  done, {', '.join(notes)}", style="dim"))
-        await self._refresh(None)
-
-    def _decision_or_pause(self, run: Run) -> tuple[str, str]:
-        """Hand the engine the decision just made, or stop the run at the review so it waits on disk."""
-        if run.preset is None:
-            raise Paused
-        decision, run.preset = run.preset, None
-        return decision
 
     async def _needs_review(self, run: Run, run_dir: Path) -> None:
         _, step, payload = waiting_review(run_dir)
@@ -1005,9 +991,9 @@ class HomeApp(ForceApp[None]):
         self.query_one("#run").focus()
         await self._refresh(None)
         if run.run_dir is not None:
-            run.preset = (verdict_name, comment)
-            run_dir, run.run_dir = run.run_dir, None
-            self._execute(run, None, "", {}, run_dir)
+            order = {"verdict": verdict_name, "comment": comment, "reviewer": reviewer_name(self.settings), "model": str(self.settings["model"])}
+            (run.run_dir / "decision.json").write_text(json.dumps(order), encoding="utf-8")
+            run.worker = start_worker(run.run_dir)
 
     async def _finished(self, run: Run, report_path: Path | None, status: str) -> None:
         run.state = "finished"
@@ -1098,7 +1084,7 @@ class HomeApp(ForceApp[None]):
             details.append(f"Not saved: {', '.join(unsaved)}.")
             choices.append(("save all and quit", "s", "save"))
         if working > 0:
-            details.append(f"{working} run{'s are' if working != 1 else ' is'} still working. {'They' if working != 1 else 'It'} will carry on after you quit and wait for your review, and this terminal stays busy until then.")
+            details.append(f"{working} run{'s are' if working != 1 else ' is'} still working. {'They carry' if working != 1 else 'It carries'} on in the background after you quit, and will be waiting for your review when you come back.")
         choices.append(("quit without saving" if len(unsaved) > 0 else "quit", "q", "quit"))
 
         async def answered(choice: str | None) -> None:
