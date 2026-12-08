@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
 import sys
 import time
@@ -1239,6 +1240,7 @@ def test_workflows_in_remembered_folders_are_listed_with_their_folder_and_keep_t
     for variable in ("FORCE_MODEL", "OPENROUTER_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY"):
         monkeypatch.delenv(variable, raising=False)
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
     monkeypatch.setenv("FORCE_CONFIG_DIR", str(tmp_path / "config"))
     main, study = (tmp_path / "Force").resolve(), (tmp_path / "study").resolve()
     write_workflow(main / "one", to_workflow(Draft(title="One", steps=[DraftStep(kind="script", name="A", script=_writes('{"ok": True}'))])))
@@ -1263,7 +1265,7 @@ def test_workflows_in_remembered_folders_are_listed_with_their_folder_and_keep_t
             return lines
 
     lines = asyncio.run(drive())
-    assert lines[1] == "One\n~/Force" and lines[2] == "Two\n~/study"
+    assert lines[1] == f"One\n~{os.sep}Force" and lines[2] == f"Two\n~{os.sep}study"
     assert len(list((study / ".force" / "runs").iterdir())) == 1 and not (main / ".force").exists()
 
     assert CliRunner().invoke(cli, ["folders", "forget", "study"]).exit_code == 0
