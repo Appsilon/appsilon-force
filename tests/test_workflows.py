@@ -147,7 +147,7 @@ def test_draft_problems_are_explained() -> None:
 
 def test_preferences_screen_saves_what_was_chosen(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("OPENROUTER_API_KEY", "present")
-    monkeypatch.setattr(preferences, "list_models", lambda provider_key: [f"{provider_key}/alpha", f"{provider_key}/beta"])
+    monkeypatch.setattr(preferences, "list_models", lambda provider_key, typed_key="": [f"{provider_key}/alpha", f"{provider_key}/beta"])
     starting = {"reviewer_name": "Ada", "theme": "dark", "model": "openrouter/beta", "open_report": True}
 
     async def drive() -> dict[str, Any] | None:
@@ -171,7 +171,7 @@ def test_preferences_screen_saves_what_was_chosen(monkeypatch: pytest.MonkeyPatc
 
 
 def test_preferences_screen_cancel_saves_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(preferences, "list_models", lambda provider_key: [])
+    monkeypatch.setattr(preferences, "list_models", lambda provider_key, typed_key="": [])
 
     async def drive() -> dict[str, Any] | None:
         app = preferences.PreferencesApp({"reviewer_name": "", "theme": "dark", "model": "", "open_report": True})
@@ -273,20 +273,16 @@ def test_agent_reply_is_checked_against_the_step_contract():
 
 
 def test_model_gets_one_more_try_when_its_reply_breaks_the_contract(tmp_path, monkeypatch):
-    import litellm
+    from force import llm
 
     from force.definition import AgentConfig, Step
     from force.executors import StepContext, run_agent
 
     replies = iter(['{"paragraph": 5}', '{"paragraph": "Fixed.", "confidence": 0.9, "confidence_rationale": "ok"}'])
 
-    class Message:
-        def __init__(self, content):
-            self.message = type("M", (), {"content": content})
-
     monkeypatch.setenv("OPENAI_API_KEY", "test")
     monkeypatch.delenv("FORCE_MODEL", raising=False)
-    monkeypatch.setattr(litellm, "completion", lambda **kwargs: type("R", (), {"choices": [Message(next(replies))]}))
+    monkeypatch.setattr(llm, "complete", lambda model, messages, tools=None: {"content": next(replies)})
     schema = {"type": "object", "required": ["paragraph"], "properties": {"paragraph": {"type": "string"}}}
     step = Step(id="write", name="Write", executor="agent", agent=AgentConfig(prompt="Write.", model="openai/gpt-4o", outputSchema=schema))
     context = StepContext(workflow_dir=tmp_path, step_dir=tmp_path, attempt=1, inputs={"steps": {}, "input": {}},
@@ -844,37 +840,23 @@ def test_every_bundled_example_is_editable_and_runs_to_the_end_without_a_model(t
         assert len(finished) >= 2
 
 
-class _FakeCall:
-    def __init__(self, number: int, name: str, arguments: dict[str, Any]) -> None:
-        self.id = f"call-{number}"
-        self.function = type("Function", (), {"name": name, "arguments": json.dumps(arguments)})()
-
-
-class _FakeMessage:
-    def __init__(self, content: str, calls: list[_FakeCall]) -> None:
-        self.content = content
-        self.tool_calls = calls
-
-    def model_dump(self, exclude_none: bool = False) -> dict[str, Any]:
-        return {"role": "assistant", "content": self.content}
-
-
 def _scripted_model(turns: list[list[tuple[str, dict[str, Any]]]], seen: list[dict[str, Any]]) -> Any:
     """A stand-in model that makes the given tool calls turn by turn, then stops."""
     remaining = list(turns)
 
-    def complete(**request: Any) -> Any:
-        seen.append(request)
-        calls = [_FakeCall(number, name, arguments) for number, (name, arguments) in enumerate(remaining.pop(0))] if remaining else []
-        message = _FakeMessage("" if calls else "Validated two datasets.", calls)
-        return type("Reply", (), {"choices": [type("Choice", (), {"message": message})()]})()
+    def complete(model: str, messages: list[dict[str, Any]], tools: Any = None) -> dict[str, Any]:
+        seen.append({"model": model, "messages": messages})
+        asked = remaining.pop(0) if remaining else []
+        calls = [{"id": f"call-{number}", "type": "function", "function": {"name": name, "arguments": json.dumps(arguments)}}
+                 for number, (name, arguments) in enumerate(asked)]
+        return {"content": "" if calls else "Validated two datasets.", "tool_calls": calls}
 
     return complete
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="agent commands are run with bash")
 def test_the_mediforce_cdisc_workflow_shape_runs_unchanged_with_a_skill_and_tools(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    import litellm
+    from force import llm
 
     from force.audit import read_events
     from force.definition import load_definition
@@ -919,7 +901,7 @@ def test_the_mediforce_cdisc_workflow_shape_runs_unchanged_with_a_skill_and_tool
         [("write_file", {"path": "/output/result.json", "content": json.dumps({"standard": "sdtmig", "issueCount": 3})}),
          ("write_file", {"path": "/output/core-report.json", "content": "{}"})],
     ]
-    monkeypatch.setattr(litellm, "completion", _scripted_model(turns, seen))
+    monkeypatch.setattr(llm, "complete", _scripted_model(turns, seen))
     log: list[str] = []
     run_dir = run_workflow(
         definition, definition_hash, path, tmp_path / "runs", {"upload_datasets": str(tmp_path / "delivery")}, False, "tester",
@@ -955,7 +937,7 @@ def test_docs_page_carries_its_screenshots_inside_it() -> None:
 def test_a_skill_with_a_force_toml_gets_its_own_environment_and_the_agent_uses_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import subprocess
 
-    import litellm
+    from force import llm
 
     from force.agentic import find_skills
     from force.audit import read_events
@@ -997,7 +979,7 @@ def test_a_skill_with_a_force_toml_gets_its_own_environment_and_the_agent_uses_i
     definition, definition_hash = load_definition(path)
 
     def run(turns: list[Any], seen: list[dict[str, Any]], log: list[str]) -> Path:
-        monkeypatch.setattr(litellm, "completion", _scripted_model(turns, seen))
+        monkeypatch.setattr(llm, "complete", _scripted_model(turns, seen))
         return run_workflow(definition, definition_hash, path, tmp_path / "runs", {}, False, "tester", "openrouter/test-model",
                             lambda kind, step, payload: log.append(str(payload.get("text") or payload.get("error") or kind)))
 

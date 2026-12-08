@@ -60,7 +60,7 @@ class PreferencesScreen(ModalScreen[dict[str, Any] | None]):
             yield Static("model", classes="field", id="model-label")
             yield Select([], prompt="Choose a provider first", id="model")
             yield Static("", classes="quiet", id="key-status")
-            yield Input(placeholder="paste an API key to save it (hidden)", password=True, id="api-key")
+            yield Input(placeholder="paste an API key (hidden), then press enter to list its models", password=True, id="api-key")
             with Horizontal(classes="switch-row"):
                 yield Switch(value=bool(self.settings.get("open_report", True)), id="open-report")
                 yield Static("open the audit report in the browser after each run")
@@ -99,8 +99,12 @@ class PreferencesScreen(ModalScreen[dict[str, Any] | None]):
 
     @work(thread=True, exclusive=True)
     def _load_models(self, provider_key: str) -> None:
-        models = list_models(provider_key)
+        models = list_models(provider_key, self.query_one("#api-key", Input).value.strip())
         self.app.call_from_thread(self._fill_models, provider_key, models)
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        if event.input.id == "api-key" and self.loading_for is not None:
+            self._load_models(self.loading_for)
 
     def _fill_models(self, provider_key: str, models: list[str]) -> None:
         if self.loading_for != provider_key:

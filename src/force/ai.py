@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from force.draft import STARTER_SCRIPT, Draft
+from force import llm
 from force.agentic import find_skills
 from force.examples import EXAMPLES, find_example
 from force.files import show_named
@@ -117,11 +118,7 @@ def build_messages(request: str, previous: Draft | None, root: Path | None = Non
 
 
 def generate_draft(request: str, previous: Draft | None, model: str) -> Draft:
-    import litellm
-
-    litellm.drop_params = True
-    response = litellm.completion(model=model, messages=build_messages(request, previous), temperature=0)
-    reply = _parse_json_object(response.choices[0].message.content or "")
+    reply = _parse_json_object(llm.complete(model, build_messages(request, previous)).get("content") or "")
     example = find_example(str(reply.get("example", ""))) if "steps" not in reply else None
     if example is not None:
         return example.draft.model_copy(deep=True, update={"example": example.slug})

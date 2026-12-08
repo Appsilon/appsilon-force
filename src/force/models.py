@@ -5,10 +5,14 @@ import os
 import re
 import urllib.request
 from dataclasses import dataclass
-from typing import Any
 
-OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models"
-OLLAMA_TAGS_URL = "http://localhost:11434/api/tags"
+ENDPOINTS = {
+    "openrouter": "https://openrouter.ai/api/v1",
+    "openai": "https://api.openai.com/v1",
+    "anthropic": "https://api.anthropic.com/v1",
+    "gemini": "https://generativelanguage.googleapis.com/v1beta/openai",
+    "ollama": "http://localhost:11434/v1",
+}
 FETCH_TIMEOUT_SECONDS = 6
 
 DATED_SNAPSHOT = re.compile(r"-(\d{8}|\d{4}-\d{2}-\d{2}|\d{2}-\d{4})$")
@@ -59,46 +63,18 @@ def sort_newest_first(models: list[str]) -> list[str]:
     return sorted(by_version, key=lambda model: not model.endswith("latest"))
 
 
-def _fetch_json(url: str) -> dict[str, Any]:
-    request = urllib.request.Request(url, headers={"User-Agent": "force-cli"})
-    with urllib.request.urlopen(request, timeout=FETCH_TIMEOUT_SECONDS) as response:
-        return json.loads(response.read().decode("utf-8"))
-
-
-def _openrouter_models() -> list[str]:
-    catalogue = _fetch_json(OPENROUTER_MODELS_URL).get("data", [])
-    newest_first = sorted(catalogue, key=lambda entry: entry.get("created", 0), reverse=True)
-    return [
-        full_model_name("openrouter", entry["id"])
-        for entry in newest_first
-        if "id" in entry and not entry["id"].endswith(":batch")
-    ]
-
-
-def _ollama_models() -> list[str]:
-    installed = _fetch_json(OLLAMA_TAGS_URL).get("models", [])
-    return [full_model_name("ollama", entry["name"]) for entry in installed if "name" in entry]
-
-
-LIVE_CATALOGUES = {"openrouter": _openrouter_models, "ollama": _ollama_models}
-
-
-def list_models(provider_key: str) -> list[str]:
-    live_catalogue = LIVE_CATALOGUES.get(provider_key)
-    if live_catalogue is not None:
-        try:
-            live_models = live_catalogue()
-        except (OSError, ValueError):
-            live_models = []
-        if len(live_models) > 0:
-            return live_models
-
-    import litellm
-
-    known = litellm.models_by_provider.get(provider_key, [])
-    chat_models = {
-        full_model_name(provider_key, model)
-        for model in known
-        if litellm.model_cost.get(model, {}).get("mode") == "chat" and is_suitable(model)
-    }
-    return sort_newest_first(list(chat_models))
+def list_models(provider_key: str, typed_key: str = "") -> list[str]:
+    """The provider's own list of models, newest first, or nothing when it cannot be reached or wants a key it was not given."""
+    key = typed_key or os.environ.get(MODEL_KEYS.get(provider_key, ""), "")
+    headers = {"Authorization": f"Bearer {key}"} if key != "" else {}
+    if provider_key == "anthropic":
+        headers = {"x-api-key": key, "anthropic-version": "2023-06-01"}
+    try:
+        request = urllib.request.Request(f"{ENDPOINTS.get(provider_key, '')}/models", headers=headers)
+        with urllib.request.urlopen(request, timeout=FETCH_TIMEOUT_SECONDS) as response:
+            catalogue = json.loads(response.read().decode("utf-8")).get("data", [])
+    except (OSError, ValueError):
+        return []
+    newest_first = sorted(catalogue, key=lambda entry: str(entry.get("created", entry.get("created_at", ""))), reverse=True)
+    names = [str(entry["id"]).removeprefix("models/") for entry in newest_first if "id" in entry]
+    return [full_model_name(provider_key, name) for name in names if is_suitable(name) and not name.endswith(":batch")]

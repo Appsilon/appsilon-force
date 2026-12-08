@@ -16,7 +16,7 @@ from force.definition import Step, WorkflowDefinition
 from force.executors import Paused, StepContext, StepFailure, load_executors
 
 MAX_VISITS_PER_STEP = 5
-PINNED_PACKAGES = ["appsilon-force", "litellm", "pydantic", "textual", "typer", "jinja2"]
+PINNED_PACKAGES = ["appsilon-force", "pydantic", "textual", "typer", "jinja2"]
 
 ProgressCallback = Callable[[str, Step, dict[str, Any]], None]
 

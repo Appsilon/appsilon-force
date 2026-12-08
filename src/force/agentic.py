@@ -304,24 +304,24 @@ def run_with_tools(
     for _ in range(MAX_TURNS):
         if time.monotonic() > deadline:
             raise AgentStop(f"{step.id}: ran out of time after {agent.timeoutMinutes or DEFAULT_TIMEOUT_MINUTES} minutes")
-        reply = complete(model=model, messages=messages, tools=TOOLS).choices[0].message
-        calls = reply.tool_calls or []
-        messages.append(reply.model_dump(exclude_none=True))
+        reply = complete(model, messages, TOOLS)
+        calls = reply.get("tool_calls") or []
+        messages.append({"role": "assistant", "content": reply.get("content"), **({"tool_calls": calls} if calls else {})})
         if len(calls) == 0:
-            final = reply.content or ""
+            final = reply.get("content") or ""
             break
         for call in calls:
             try:
-                arguments = json.loads(call.function.arguments or "{}")
-                told, record = _use(call.function.name, arguments, workspace)
+                arguments = json.loads(call["function"].get("arguments") or "{}")
+                told, record = _use(call["function"]["name"], arguments, workspace)
             except (ValueError, KeyError, OSError, subprocess.SubprocessError) as error:
-                told, record = f"That call failed: {error}", {"tool": call.function.name, "did": "call failed", "outcome": str(error)[:200], "seconds": 0}
+                told, record = f"That call failed: {error}", {"tool": call["function"]["name"], "did": "call failed", "outcome": str(error)[:200], "seconds": 0}
             actions.append(record)
             shown = record["did"].replace(str(step_dir), "<output>")
             for number, folder in enumerate(uploads):
                 shown = shown.replace(str(folder), f"<uploads {number}>")
             on_action(f"{' '.join(shown.split())[:160]}  ({record['outcome']})")
-            messages.append({"role": "tool", "tool_call_id": call.id, "content": told})
+            messages.append({"role": "tool", "tool_call_id": call["id"], "content": told})
     else:
         raise AgentStop(f"{step.id}: stopped after {MAX_TURNS} rounds without finishing")
 

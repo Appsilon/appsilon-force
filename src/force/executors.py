@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from force.contract import ContractError, check_reply, reply_schema
+from force import llm
 from force.agentic import AgentStop, run_with_tools, skills_for, uses_tools
 from force.definition import Step
 from force.models import MODEL_KEYS, MODEL_SETTINGS
@@ -160,17 +161,14 @@ def run_agent(step: Step, context: StepContext) -> StepOutcome:
         result, envelope = _split_envelope(raw)
         return StepOutcome(result=result, details={**envelope, "model": model, "simulated": True})
 
-    import litellm
-
-    litellm.drop_params = True
     if uses_tools(step):
         try:
             result, details = run_with_tools(
                 step, model, skills_for(step, context.workflow_dir), context.inputs, context.step_dir, context.env,
-                context.on_action or (lambda text: None), litellm.completion,
+                context.on_action or (lambda text: None), llm.complete,
             )
-        except AgentStop as stop:
-            raise StepFailure(str(stop)) from stop
+        except (AgentStop, llm.ModelError) as stop:
+            raise StepFailure(str(stop) if isinstance(stop, AgentStop) else f"{step.id}: {stop}") from stop
         return StepOutcome(result=result, details={**details, "model": model, "simulated": False})
     output_schema = step.agent.outputSchema
     schema = reply_schema(output_schema)
@@ -183,14 +181,12 @@ def run_agent(step: Step, context: StepContext) -> StepOutcome:
     if file_text != "":
         messages[1]["content"] += f"\n\nFiles and folders named above, as they are on disk:\n\n{file_text}"
     sampling = {"temperature": 0}
-    extras: dict[str, Any] = {}
-    if _supports_schema(litellm, model):
-        extras["response_format"] = {"type": "json_schema", "json_schema": {"name": "step_result", "schema": schema}}
-
     problem = ""
     for attempt in range(1, REPLY_ATTEMPTS + 1):
-        response = litellm.completion(model=model, messages=messages, **sampling, **extras)
-        reply = response.choices[0].message.content or ""
+        try:
+            reply = llm.complete(model, messages).get("content") or ""
+        except llm.ModelError as error:
+            raise StepFailure(f"{step.id}: {error}") from error
         try:
             checked = check_reply(_parse_json_object(reply), output_schema)
         except (StepFailure, ContractError) as error:
@@ -206,13 +202,6 @@ def run_agent(step: Step, context: StepContext) -> StepOutcome:
             details["files"] = files_shown
         return StepOutcome(result=result, details=details)
     raise StepFailure(f"{step.id}: the model's reply did not fit the step's output contract ({problem})")
-
-
-def _supports_schema(litellm: Any, model: str) -> bool:
-    try:
-        return litellm.supports_response_schema(model=model) is True
-    except Exception:
-        return False
 
 
 def run_human(step: Step, context: StepContext) -> StepOutcome:
