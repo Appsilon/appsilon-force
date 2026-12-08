@@ -228,7 +228,7 @@ def run_upload(step: Step, context: StepContext) -> StepOutcome:
         return next((found for found in ([path] if path.is_absolute() else [base / path for base in bases]) if found.exists()), None)
 
     whole = locate(given) if given != "" else None
-    named = [whole] if whole is not None else [locate(part) for part in shlex.split(given)]
+    named = [whole] if whole is not None else [locate(part.strip('"')) for part in shlex.split(given, posix=sys.platform != "win32")]
     if given == "" or any(path is None for path in named):
         raise StepFailure(f"{step.id}: could not find '{given}'. Give a folder, or file paths separated by spaces.")
     files: list[Path] = []

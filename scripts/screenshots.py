@@ -134,7 +134,7 @@ def main() -> None:
         chrome = next((path for path in CHROME if path != "" and Path(path).exists()), None)
         if report is not None and chrome is not None:
             subprocess.run([chrome, "--headless", "--disable-gpu", f"--screenshot={OUT / 'report.png'}", "--window-size=1000,1250",
-                            "--hide-scrollbars", report.resolve().as_uri()], check=True, capture_output=True)
+                            "--hide-scrollbars", report.resolve().as_uri()], capture_output=True)
         else:
             print("Chrome not found or no report: report.png was not regenerated.")
     for path in sorted(OUT.iterdir()):

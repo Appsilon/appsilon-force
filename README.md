@@ -1,8 +1,10 @@
 # Force
 
-Human-in-the-lead AI workflows on your own machine. Run a workflow with script, agent and human review steps, and get a self-contained HTML audit report at the end. No server, no database, no Docker.
+AI workflows with a person in the lead, on your own machine. No server, no database, no Docker.
 
-## Try it
+![The home screen, with a branching workflow open](src/force/screenshots/home.svg)
+
+## Install and run
 
 ```bash
 uv tool install --editable .
@@ -12,36 +14,55 @@ uv tool install --editable .
 force
 ```
 
-![The home screen, with a branching workflow open](src/force/screenshots/home.svg)
+The first run asks for your name and which model to use. Without a model key, agent steps use prepared replies, so you can try everything first.
 
-A run stops at each human step and waits for your decision:
+## What it does
 
-![A run waiting for review](src/force/screenshots/review.svg)
-
-Every run ends with a self-contained audit report:
+- **Workflows as steps:** files you hand over, scripts, AI agent steps and human reviews, with forks where the path depends on a result.
+- **You decide:** a run stops at each review and waits. Approve, send back with a comment, or reject.
+- **Describe it or build it:** tell the AI what you want and it draws the workflow, or add steps by hand.
+- **Skills:** give an agent step a skill and it runs commands, uses files and calls APIs, with every action recorded.
+- **An audit record:** each run leaves a tamper-evident trail and a self-contained HTML report.
+- **Mediforce workflows:** `force import` brings one in, with its skills, as a workflow you can run and edit.
 
 ![The audit report](src/force/screenshots/report.png)
 
+## Try an example
+
+```bash
+force example lab-value-check
+```
+
+```bash
+force run lab-value-check/workflow.wd.json --set labs=labs.csv
+```
+
+`force example` on its own lists the bundled examples. Each comes with sample data.
+
+## Commands
+
+| Command | Does |
+|---|---|
+| `force` | Opens the home screen |
+| `force run <file>` | Runs a workflow in the terminal |
+| `force example [name]` | Lists the examples, or copies one out |
+| `force import <file>` | Brings in a Mediforce workflow |
+| `force skills` | Lists skills and installs their tools |
+| `force settings` | Changes your name, theme, model and key |
+| `force docs` | Opens the full guide |
+
 ## Docs
 
-```bash
-force docs
-```
-
-This opens the full guide in your browser: the home screen, making and branching workflows, inputs, showing an agent your data, models, commands and what a run leaves behind. It is built from [src/force/guide.md](src/force/guide.md), which is the one place the guide lives; edit that file when behaviour changes.
-
-## Examples
-
-```bash
-force example
-```
-
-This lists the bundled example workflows. `force example <name>` copies one into your folder with sample data, ready to run without a model key. They are defined in [src/force/examples.py](src/force/examples.py), and the gallery in the docs is generated from the same definitions.
+`force docs` opens the guide in your browser. It is built from [src/force/guide.md](src/force/guide.md); edit that file when behaviour changes.
 
 ## Develop
-
-The screenshots in this README and in the docs are generated. After a change to the interface, regenerate them with `python scripts/screenshots.py`.
 
 ```bash
 uv run pytest -q
 ```
+
+```bash
+python scripts/screenshots.py
+```
+
+The second command regenerates the screenshots after a change to the interface.
