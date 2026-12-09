@@ -114,7 +114,7 @@ Press `ctrl+n` on the home screen.
 
 ![The shortcuts for the panel you are in](screenshots/shortcuts.svg)
 
-`ctrl+s` saves a new workflow into its own folder, with the workflow file and a prepared agent output, so it runs straight away even with no model key. A workflow written by hand or by another tool shows in the list and can be run, but can only be edited there if every step is one the designer has a form for. Imported workflows usually are.
+`ctrl+s` saves a new workflow into its own folder, with the workflow file and a prepared agent output, so it runs straight away even with no model key. A workflow written by hand or by another tool shows in the list and can be run. If it holds something the designer has no form for, it is protected: it runs exactly as written and cannot be edited by accident. Press `u` on it to unlock it. Force shows what the rewrite changes (for example, a review with its own choices gets approve, send back and reject), and when you agree it rewrites the workflow so every step is editable and keeps the original beside it as `workflow.original.json`. A workflow with a step that has no equivalent at all stays protected.
 
 ## Branching
 
@@ -125,7 +125,7 @@ output.highest_grade >= 3 -> Draft Safety Narrative
 otherwise -> Log Routine Events
 ```
 
-A step can fork two ways at most: one condition, and otherwise. Force refuses a second condition in the step form, will not save a workflow that has one, and tells the AI the same; for a three-way decision, fork once and put the second decision on a later step. A workflow from elsewhere with a wider fork still runs, but shows as run-only. When the condition is not true, the "otherwise" line applies, or the next step in the list when there is none. A line with no condition, such as `-> Final Summary`, always applies; put it on the last step of a branch to skip ahead and rejoin the main path. Use `done` as the target to finish the workflow there.
+A step can fork two ways at most: one condition, and otherwise. Force refuses a second condition in the step form, will not save a workflow that has one, and tells the AI the same; for a three-way decision, fork once and put the second decision on a later step. A workflow from elsewhere with a wider fork still runs, but is protected until you unlock it, which keeps only the first condition. When the condition is not true, the "otherwise" line applies, or the next step in the list when there is none. A line with no condition, such as `-> Final Summary`, always applies; put it on the last step of a branch to skip ahead and rejoin the main path. Use `done` as the target to finish the workflow there.
 
 A condition can use the step's own result as `output.<field>` and the run's inputs as `variables.<name>`, with `==`, `!=`, `>`, `>=`, `<`, `<=`, `&&`, `||`, `!` and brackets. It cannot look at the result of an earlier step, so put the condition on the step that produces the value. A review step takes one line with no condition: where to go after approval.
 
@@ -291,7 +291,7 @@ When every step is one the designer has a form for, the result opens in the desi
 
 - **Runs as is:** file-upload steps, review steps, inline scripts, commands that need no container, and agent steps, which keep their prompt and skills. An inline script written for Mediforce reads `/output/input.json` and writes to `/output`; Force points both at the run's own folder, so the script runs unchanged. A step that uses a registered agent gets the skills found beside the file.
 - **Runs with less:** an agent step loses tool servers and its container image. Its commands run on your machine, so its skill's tools must be installed here.
-- **Becomes a manual step:** forms, routing decisions, cowork sessions, built-in actions and container-bound scripts turn into a step where you do the work outside Force and then choose how to continue. A workflow with one of these runs, but is not editable in the designer.
+- **Becomes a manual step:** forms, routing decisions, cowork sessions, built-in actions and container-bound scripts turn into a step where you do the work outside Force and then choose how to continue. A workflow with one of these runs, and is protected until you unlock it with `u`.
 - **Added by Force:** where Mediforce reviews an agent's work implicitly, Force adds that review as its own step.
 
 What changes on the way in:
@@ -309,4 +309,4 @@ The import also prints, and saves in the report:
 - **Warnings:** agent steps that have no model key to run with, a registered agent whose skills were not found, and any fan-out. Force does not support fan-out; where Mediforce starts several steps at once, Force follows only the first.
 - **A migration guide:** numbered instructions for each container-bound script (how to make it run locally) and each form (how to pass its fields with `--input`). For forms it also writes an example input file to fill in.
 
-Force reads Mediforce's `when` conditions on transitions and its inline scripts (Python, Bash, JavaScript, R) directly. `force run` also accepts a Mediforce workflow file without importing it when all its steps are ones Force has, but it is then run-only on the home screen.
+Force reads Mediforce's `when` conditions on transitions and its inline scripts (Python, Bash, JavaScript, R) directly. `force run` also accepts a Mediforce workflow file without importing it when all its steps are ones Force has, but it is then protected on the home screen until you unlock it.

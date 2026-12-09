@@ -27,6 +27,7 @@ from force.draft import (
     DraftStep,
     draft_problems,
     from_workflow,
+    unlock,
     inputs_as_text,
     inputs_from_text,
     rename_step,
@@ -34,8 +35,8 @@ from force.draft import (
 )
 from force.agentic import AgentStop, find_skills, skills_for, uses_tools
 from force.audit import read_events
-from force.worker import ALIVE, PROGRESS, is_alive, start_worker
 from force import worker
+from force.worker import ALIVE, PROGRESS, is_alive, start_worker
 from force.examples import find_example, write_example
 from force.skills_ui import SkillsScreen
 from force.definition import WorkflowDefinition
@@ -48,7 +49,7 @@ from force.themes import THEMES
 from force.ui import ForceApp, Key, Picker, brand
 
 Generator = Callable[[str, Draft | None], Draft]
-WORKFLOW_KEYS = {"e": "edit_workflow", "c": "duplicate_workflow", "k": "skills", "g": "ask_ai", "i": "inputs", "t": "title", "x": "delete_workflow"}
+WORKFLOW_KEYS = {"e": "edit_workflow", "u": "unlock", "c": "duplicate_workflow", "k": "skills", "g": "ask_ai", "i": "inputs", "t": "title", "x": "delete_workflow"}
 STEP_KEYS = {
     "f": "add('files')", "s": "add('script')", "a": "add('agent')", "r": "add('review')",
     "e": "edit", "c": "duplicate", "u": "move(-1)", "m": "move(1)", "d": "delete",
@@ -67,6 +68,7 @@ SHORTCUTS = [
     Shortcut("workflows", EVERY_MODE, "new workflow", "ctrl+n", "new", True),
     Shortcut("workflows", {"edit", "readonly"}, "run", "ctrl+r", "run", True),
     Shortcut("workflows", {"edit", "readonly"}, "edit", "e", "edit_workflow", True),
+    Shortcut("workflows", {"readonly"}, "unlock for editing", "u", "unlock", True),
     Shortcut("workflows", {"edit", "readonly"}, "duplicate", "c", "duplicate_workflow", True),
     Shortcut("workflows", {"edit"}, "ask ai", "g", "ask_ai", True),
     Shortcut("workflows", {"edit", "readonly"}, "skills", "k", "skills", False),
@@ -108,9 +110,9 @@ class Run:
     report_path: Path | None = None
     run_dir: Path | None = None
     seen: int = 0
-
-
     silent_since: float | None = None
+
+
 class ChoiceScreen(ModalScreen[str | None]):
     """Asks one question. Each choice is a label, the key that picks it, and the value it returns."""
 
@@ -457,7 +459,7 @@ class HomeApp(ForceApp[None]):
                 flow.set_items([Text(str(unreadable)[:600], style="red")], enabled=False)
                 return
             title.update(definition.title or definition.name)
-            asks.update("Made outside the designer, so it can be run here but not edited.")
+            asks.update("Protected: made outside the designer, so it runs as it is. Press u to unlock it for editing.")
             lines = []
             for index, step in enumerate(step for step in definition.steps if step.type != "terminal"):
                 line = Text.assemble((f"{index + 1:>2}  ", "dim"), (f"{'files' if step.is_upload else step.executor:<9}", "dim"), (step.name, "bold"))
@@ -728,7 +730,31 @@ class HomeApp(ForceApp[None]):
         if self.editable is True:
             self.query_one("#flow").focus()
         else:
-            self.notify(f"This workflow was made outside the designer, so Force can run it but not edit it. Edit the file directly: {self.path}", timeout=8)
+            self.action_unlock()
+
+    def action_unlock(self) -> None:
+        """Offer to rewrite a protected workflow into one the designer can edit, saying first what the rewrite changes."""
+        path = self.path
+        if self._typing() or self.viewing is not None or path is None or self.editable is True:
+            return
+        try:
+            draft, changes = unlock(json.loads(path.read_text(encoding="utf-8")))
+        except (OSError, ValueError, KeyError, AttributeError):
+            draft, changes = None, []
+        if draft is None:
+            self.notify(f"This workflow has a step the designer has no equivalent for, so it stays protected. Edit the file directly: {path}", timeout=8)
+            return
+        kept = path.with_name(f"{path.name.removesuffix('.wd.json')}.original.json")
+
+        async def answered(choice: str | None) -> None:
+            if choice == "unlock":
+                shutil.copyfile(path, kept)
+                path.write_text(json.dumps(to_workflow(draft), indent=2) + "\n", encoding="utf-8")
+                await self._show(path)
+                self.query_one("#flow").focus()
+
+        detail = "\n".join([*(changes or ["Step ids and anything the designer has no field for are rewritten."]), f"The original is kept beside it as {kept.name}."])
+        self.push_screen(ChoiceScreen(f"Unlock {workflow_title(path)} for editing?", detail, [("unlock", "u", "unlock")]), answered)
 
     async def action_duplicate_workflow(self) -> None:
         if self._typing() or self.viewing is not None:
@@ -746,11 +772,12 @@ class HomeApp(ForceApp[None]):
         while folder.exists():
             folder = home / f"{workflow['name']}-{number}"
             number += 1
-        folder.mkdir(parents=True)
+        if path.parent in self.folders.values():
+            folder.mkdir(parents=True)
+        else:
+            shutil.copytree(path.parent, folder)
         copy_path = folder / path.name
         copy_path.write_text(json.dumps(workflow, indent=2) + "\n", encoding="utf-8")
-        if (path.parent / "simulated").is_dir():
-            shutil.copytree(path.parent / "simulated", folder / "simulated")
         self.notify(f"Duplicated as {workflow['title']}.")
         await self._list_workflows(copy_path)
 
@@ -933,6 +960,7 @@ class HomeApp(ForceApp[None]):
         """True when the run can start. When a skill's tools are missing, show the skills so the person can read and install them."""
         try:
             needed = [skill for step in definition.steps if step.executor == "agent" and uses_tools(step) for skill in skills_for(step, path.parent)]
+            missing = sorted({skill.name for skill in needed if skill.environment is not None and skill.environment.ready is False})
         except AgentStop as stop:
             self.notify(str(stop), severity="error", timeout=10)
             return False
@@ -964,7 +992,6 @@ class HomeApp(ForceApp[None]):
                     await self._finished(run, Path(note["report"]) if note["report"] else None, note["status"])
                 else:
                     self._progress(run, note)
-            missing = sorted({skill.name for skill in needed if skill.environment is not None and skill.environment.ready is False})
             if gone and run.state == "running" and run.seen == len(lines):
                 changed = True
                 await self._finished(run, None, "failed: the run stopped without saying why")

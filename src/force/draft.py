@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import re
 from typing import Any, Literal
 
@@ -363,6 +364,58 @@ def to_workflow(draft: Draft) -> dict[str, Any]:
     return workflow
 
 
+RUN_INLINE = {"bash": ["bash", "-c"], "javascript": ["node", "-e"], "r": ["Rscript", "-e"]}
+
+
+def unlock(workflow: dict[str, Any]) -> tuple[Draft | None, list[str]]:
+    """Rewrite a workflow from elsewhere so the designer can edit it. Returns the draft and what the rewrite changes.
+
+    The draft is None when a step has no equivalent here at all.
+    """
+    workflow = copy.deepcopy(workflow)
+    listed = [step for step in workflow.get("steps", []) if step.get("type") != "terminal"]
+    order = [step["id"] for step in listed]
+    names = {step["id"]: step.get("name", step["id"]) for step in listed}
+    ends = {step["id"] for step in workflow.get("steps", []) if step.get("type") == "terminal"} | {"rejected", "done"}
+    changes: list[str] = []
+    for position, step in enumerate(listed):
+        name = names[step["id"]]
+        following = order[position + 1] if position + 1 < len(order) else "done"
+        verdicts = step.get("verdicts") or {}
+        script = step.get("script") or {}
+        agent = step.get("agent") or {}
+        leaving = [transition for transition in workflow.get("transitions", []) if transition.get("from") == step["id"] and transition.get("when")]
+        if step.get("executor") == "human" and (step.get("ui") or {}).get("component") != "file-upload":
+            targets = [choice.get("target") for choice in verdicts.values()]
+            back = verdicts.get("revise", {}).get("target")
+            back = back if back in order[:position] else next((target for target in targets if target in order[:position]), None)
+            onward = verdicts.get("approve", {}).get("target") or next((target for target in targets if target not in order[:position + 1]), following)
+            if set(verdicts) != {"approve", "revise", "reject"}:
+                changes.append(f"{name}: its choices ({', '.join(verdicts) or 'none'}) become approve, send back and reject.")
+            lost = [names.get(target, target) for target in dict.fromkeys(targets) if target not in {onward, back, *ends}]
+            if len(lost) > 0:
+                changes.append(f"{name}: the path to {', '.join(lost)} is no longer taken.")
+            step["verdicts"] = {"approve": {"target": onward}, **({"revise": {"target": back}} if back else {}), "reject": {"target": "rejected"}}
+        elif step.get("executor") == "script" and not (script.get("runtime") == "python" and "inlineScript" in script):
+            if "inlineScript" in script and script.get("runtime") not in RUN_INLINE:
+                continue
+            run = [*RUN_INLINE[script["runtime"]], script["inlineScript"]] if "inlineScript" in script else script.get("command", "")
+            step["script"] = {"runtime": "python", "inlineScript": f"import subprocess\n\nsubprocess.run({run!r}, shell={isinstance(run, str)}, check=True)\n"}
+            changes.append(f"{name}: its command is wrapped in a Python script.")
+        elif step.get("executor") == "agent" and agent.get("outputSchema") is not None:
+            properties = agent["outputSchema"].get("properties", {})
+            kept = [DraftReturn(name=field, type=spec.get("type", "string"), description=spec.get("description", ""))
+                    for field, spec in properties.items() if spec.get("type", "string") in RETURN_TYPES]
+            if output_schema(kept) != agent["outputSchema"]:
+                dropped = [field for field in properties if field not in {entry.name for entry in kept}]
+                agent["outputSchema"] = output_schema(kept)
+                changes.append(f"{name}: what it must return is simplified" + (f", and {', '.join(dropped)} is no longer checked." if dropped else "."))
+        if len(leaving) > MAX_CONDITIONS:
+            workflow["transitions"] = [transition for transition in workflow["transitions"] if transition not in leaving[MAX_CONDITIONS:]]
+            changes.append(f"{name}: only its first condition is kept, because a step forks two ways at most here.")
+    return from_workflow(workflow, exact=False), changes
+
+
 def from_workflow(workflow: dict[str, Any], exact: bool = True) -> Draft | None:
     """Read a workflow back into a draft. Returns None when it holds something the designer cannot show.
 
@@ -374,6 +427,7 @@ def from_workflow(workflow: dict[str, Any], exact: bool = True) -> Draft | None:
     names = {step["id"]: step.get("name", step["id"]) for step in listed}
     names["done"] = "done"
     order = [step["id"] for step in listed] + ["done"]
+    ends = {step["id"] for step in workflow.get("steps", []) if step.get("type") == "terminal"} | {"rejected"}
     steps: list[DraftStep] = []
     for position, step in enumerate(listed):
         following = order[position + 1]
@@ -410,6 +464,9 @@ def from_workflow(workflow: dict[str, Any], exact: bool = True) -> Draft | None:
             steps.append(DraftStep(kind="agent", prompt=REVISE_NOTE_PATTERN.sub("", agent["prompt"]), returns=returns,
                                    skills=[entry for entry in agent.get("skills", []) if isinstance(entry, str)],
                                    timeout_minutes=agent.get("timeoutMinutes"), **common))
+        elif exact is False and (verdicts.get("reject", {}).get("target", "rejected") not in ends
+                                 or verdicts.get("revise", {}).get("target", order[0]) not in order[:position]) and len(verdicts) > 0:
+            return None
         elif step.get("executor") == "human" and (is_standard_review or is_review_with_fewer_choices):
             steps.append(DraftStep(kind="review", send_back_to=names.get(verdicts.get("revise", {}).get("target", ""), ""), **common))
         else:
