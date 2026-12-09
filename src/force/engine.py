@@ -44,13 +44,13 @@ def _write_json(path: Path, payload: Any) -> None:
     path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
 
-def _located(value: Any, workflow_dir: Path) -> Any:
+def _located(value: Any) -> Any:
     """A file or folder named from where Force was started, as a full path, so a script running in the workflow's folder finds it."""
     if not isinstance(value, str) or value.strip() == "":
         return value
     try:
         here = Path.cwd() / Path(value).expanduser()
-        return str(here.resolve()) if here.exists() and not (workflow_dir / value).exists() else value
+        return str(here.resolve()) if here.exists() else value
     except OSError:
         return value
 
@@ -80,7 +80,7 @@ def run_workflow(
     ask_verdict: Any = None,
     run_dir: Path | None = None,
 ) -> Path:
-    workflow_input = {name: _located(value, workflow_path.resolve().parent) for name, value in workflow_input.items()}
+    workflow_input = {name: _located(value) for name, value in workflow_input.items()}
     started_at = datetime.now(timezone.utc)
     run_dir = run_dir or new_run_dir(runs_dir, definition.name)
     run_id = run_dir.name

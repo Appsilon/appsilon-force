@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -95,19 +96,26 @@ def run_script(step: Step, context: StepContext) -> StepOutcome:
     return StepOutcome(result=result, details={"command": command})
 
 
+# /output as a path of its own: not the tail of data/output.csv, nor part of a web address or a longer name.
+CONTAINER_OUTPUT = re.compile(r"(?<![\w.:/-])/output(?![\w.-])")
+CONTAINER_INPUT = re.compile(r"(?<![\w.:/-])/output/input\.json(?![\w.-])")
+
+
 def _at_home(script: str, context: StepContext) -> str:
     """Point a script written for Mediforce's container at this run's folder.
 
     There, a script reads /output/input.json, which holds the step before's result (or what the run was given, for
     the first step), and writes to /output. Here both live in the step's own folder.
     """
-    if "/output" not in script:
-        return script
-    earlier = context.inputs.get("steps", {})
-    handed = {**context.inputs.get("input", {}), **earlier.get(context.reviewed_step_id or "", {}), "steps": earlier}
     handed_path = context.step_dir / "mediforce-input.json"
-    handed_path.write_text(json.dumps(handed, indent=2), encoding="utf-8")
-    return script.replace("/output/input.json", handed_path.as_posix()).replace("/output", context.step_dir.as_posix())
+    if CONTAINER_OUTPUT.search(script) is None:
+        return script
+    if "/output/input.json" in script:
+        earlier = context.inputs.get("steps", {})
+        handed = {**context.inputs.get("input", {}), **earlier.get(context.reviewed_step_id or "", {}), "steps": earlier}
+        handed_path.write_text(json.dumps(handed, indent=2), encoding="utf-8")
+    script = CONTAINER_INPUT.sub(lambda found: handed_path.as_posix(), script)
+    return CONTAINER_OUTPUT.sub(lambda found: context.step_dir.as_posix(), script)
 
 
 def _inline_command(step: Step, context: StepContext) -> str:
