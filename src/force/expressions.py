@@ -13,7 +13,7 @@ TOKEN = re.compile(
     re.VERBOSE,
 )
 LITERALS = {"true": True, "false": False, "null": None}
-ROOTS = ("output", "variables", "verdict", "children")
+ROOTS = ("output", "variables", "verdict")
 
 
 class ExpressionError(Exception):

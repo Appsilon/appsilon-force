@@ -53,16 +53,6 @@ def is_suitable(model: str) -> bool:
     if DATED_SNAPSHOT.search(model) is not None:
         return False
     return not any(marker in model for marker in NOT_FOR_TEXT_STEPS)
-
-
-def sort_newest_first(models: list[str]) -> list[str]:
-    def version_key(model: str) -> list[tuple[int, int | str]]:
-        return [(1, int(part)) if part.isdigit() else (0, part) for part in re.split(r"[-/.]", model)]
-
-    by_version = sorted(models, key=version_key, reverse=True)
-    return sorted(by_version, key=lambda model: not model.endswith("latest"))
-
-
 def list_models(provider_key: str, typed_key: str = "") -> list[str]:
     """The provider's own list of models, newest first, or nothing when it cannot be reached or wants a key it was not given."""
     key = typed_key or os.environ.get(MODEL_KEYS.get(provider_key, ""), "")

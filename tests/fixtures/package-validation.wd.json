@@ -1,0 +1,126 @@
+{
+  "name": "r-package-validation-workflow",
+  "namespace": "appsilon",
+  "visibility": "private",
+  "title": "R Package Validation Workflow",
+  "description": "Phuse Demo",
+  "metadata": {
+    "displayName": "R package validation workflow"
+  },
+  "copiedFrom": {
+    "namespace": "phuse-sde",
+    "name": "r-package-validation-workflow",
+    "version": 1
+  },
+  "triggerInput": [
+    {
+      "name": "package_url",
+      "type": "string",
+      "required": true,
+      "description": "GitHub repository URL for the R package (e.g., https://github.com/owner/repo)"
+    },
+    {
+      "name": "intended_use",
+      "type": "textarea",
+      "required": true,
+      "description": "Describe how you plan to use this R package and any specific requirements"
+    }
+  ],
+  "steps": [
+    {
+      "id": "fetch-github-metrics",
+      "name": "Fetch GitHub Metrics",
+      "type": "creation",
+      "description": "Retrieves public repository information and metrics from GitHub API",
+      "executor": "script",
+      "plugin": "script-container",
+      "script": {
+        "inlineScript": "import json\nimport urllib.request\nimport urllib.parse\nimport os\nfrom datetime import datetime, timezone\n\n# Read input\nwith open('/output/input.json', 'r') as f:\n    data = json.load(f)\n\npackage_url = data['package_url']\nintended_use = data['intended_use']\n\n# Extract owner and repo from GitHub URL\nif 'github.com' not in package_url:\n    raise ValueError('Invalid GitHub URL')\n\nparts = package_url.rstrip('/').split('/')\nowner = parts[-2]\nrepo = parts[-1]\n\n# GitHub API token (optional for public repos)\ntoken = os.getenv('GITHUB_TOKEN')\nheaders = {'Authorization': f'token {token}'} if token else {}\n\n# Fetch repository data\napi_url = f'https://api.github.com/repos/{owner}/{repo}'\nreq = urllib.request.Request(api_url, headers=headers)\n\ntry:\n    with urllib.request.urlopen(req) as response:\n        repo_data = json.loads(response.read())\nexcept urllib.error.HTTPError as e:\n    if e.code == 404:\n        raise ValueError(f'Repository not found: {owner}/{repo}')\n    else:\n        raise ValueError(f'GitHub API error: {e.code}')\n\n# Fetch additional data\nissues_url = f'https://api.github.com/repos/{owner}/{repo}/issues?state=all&per_page=1'\nreleases_url = f'https://api.github.com/repos/{owner}/{repo}/releases?per_page=10'\ncontributors_url = f'https://api.github.com/repos/{owner}/{repo}/contributors?per_page=10'\n\nfor url in [issues_url, releases_url, contributors_url]:\n    req = urllib.request.Request(url, headers=headers)\n    try:\n        with urllib.request.urlopen(req) as response:\n            if 'issues' in url:\n                issues_data = json.loads(response.read())\n            elif 'releases' in url:\n                releases_data = json.loads(response.read())\n            elif 'contributors' in url:\n                contributors_data = json.loads(response.read())\n    except:\n        if 'issues' in url:\n            issues_data = []\n        elif 'releases' in url:\n            releases_data = []\n        elif 'contributors' in url:\n            contributors_data = []\n\n# Calculate days since last update\ndef days_since(date_str):\n    if not date_str:\n        return None\n    try:\n        date_obj = datetime.fromisoformat(date_str.replace('Z', '+00:00'))\n        now = datetime.now(timezone.utc)\n        return (now - date_obj).days\n    except:\n        return None\n\n# Extract key metrics\nresult = {\n    'package_url': package_url,\n    'intended_use': intended_use,\n    'name': repo_data.get('name'),\n    'full_name': repo_data.get('full_name'),\n    'description': repo_data.get('description'),\n    'language': repo_data.get('language'),\n    'stars': repo_data.get('stargazers_count', 0),\n    'forks': repo_data.get('forks_count', 0),\n    'open_issues': repo_data.get('open_issues_count', 0),\n    'created_at': repo_data.get('created_at'),\n    'updated_at': repo_data.get('updated_at'),\n    'pushed_at': repo_data.get('pushed_at'),\n    'days_since_update': days_since(repo_data.get('pushed_at')),\n    'size_kb': repo_data.get('size', 0),\n    'default_branch': repo_data.get('default_branch'),\n    'license': repo_data.get('license', {}).get('name') if repo_data.get('license') else None,\n    'has_wiki': repo_data.get('has_wiki', False),\n    'has_issues': repo_data.get('has_issues', False),\n    'archived': repo_data.get('archived', False),\n    'disabled': repo_data.get('disabled', False),\n    'releases_count': len(releases_data),\n    'contributors_count': len(contributors_data),\n    'latest_release': releases_data[0] if releases_data else None\n}\n\nwith open('/output/result.json', 'w') as f:\n    json.dump(result, f, indent=2)",
+        "runtime": "python"
+      },
+      "env": {
+        "GITHUB_TOKEN": "{{GITHUB_TOKEN}}"
+      }
+    },
+    {
+      "id": "assess-package-quality",
+      "name": "Assess Package Quality",
+      "type": "creation",
+      "description": "AI agent analyzes GitHub metrics and assesses R package quality and suitability for intended use",
+      "executor": "agent",
+      "autonomyLevel": "L4",
+      "plugin": "opencode-agent",
+      "agent": {
+        "prompt": "You are an R package assessment expert. Analyze the provided GitHub repository data and intended use case to evaluate the R package quality and suitability.\n\nThe input data is in /output/input.json and contains:\n- Repository metadata (stars, forks, issues, etc.)\n- Package details (language, size, license, etc.)\n- Activity metrics (creation date, last update, releases)\n- User's intended use case\n\nProvide a comprehensive assessment covering:\n1. **R Package Specific Factors** (CRAN status, R version compatibility, dependencies)\n2. **Popularity & Community** (stars, forks, contributors)\n3. **Maintenance Status** (recent activity, release frequency)\n4. **Code Quality Indicators** (documentation, issues management, test coverage)\n5. **Security & Licensing** (license compatibility, known vulnerabilities)\n6. **Suitability Score** (1-10 scale for the intended use case)\n7. **Risk Assessment** (potential concerns or red flags)\n8. **Recommendations** (whether to use, alternatives to consider)\n\nWrite your assessment to /output/result.json in this exact structure:\n```json\n{\n  \"assessment\": {\n    \"popularity_score\": <1-10>,\n    \"maintenance_score\": <1-10>,\n    \"quality_score\": <1-10>,\n    \"security_score\": <1-10>,\n    \"suitability_score\": <1-10>,\n    \"overall_score\": <1-10>\n  },\n  \"metrics\": {\n    \"stars\": <number>,\n    \"forks\": <number>,\n    \"contributors\": <number>,\n    \"open_issues\": <number>,\n    \"days_since_update\": <number>,\n    \"releases_count\": <number>\n  },\n  \"analysis\": {\n    \"strengths\": [\"list of key strengths\"],\n    \"concerns\": [\"list of potential issues\"],\n    \"risk_factors\": [\"list of risk factors\"],\n    \"r_specific_notes\": [\"R-specific observations\"]\n  },\n  \"recommendation\": {\n    \"decision\": \"APPROVE|CONDITIONAL|REJECT\",\n    \"confidence\": \"HIGH|MEDIUM|LOW\",\n    \"summary\": \"Brief recommendation summary\",\n    \"conditions\": [\"conditions if CONDITIONAL\"],\n    \"alternatives\": [\"alternative R packages if relevant\"]\n  }\n}\n```\n\nBase your scores on:\n- Popularity (1-3: <50 stars, 4-6: 50-500 stars, 7-10: >500 stars)\n- Maintenance (1-3: >1 year inactive, 4-6: 6-12 months, 7-10: <6 months)\n- Quality (documentation, issue response, DESCRIPTION file, vignettes)\n- Security (license, maintenance status, dependency risks)\n- Suitability (how well it matches the intended R use case)\n\nFor R packages, pay special attention to:\n- CRAN availability and status\n- R version requirements\n- Dependency complexity\n- Documentation quality (README, vignettes, help files)\n- Test coverage and CI/CD setup\n\nProvide actionable insights for R developers making package adoption decisions.",
+        "image": "mediforce-golden-image"
+      }
+    },
+    {
+      "id": "generate-validation-report",
+      "name": "Generate Validation Report",
+      "type": "creation",
+      "description": "Creates a structured validation report using the standard layout with metrics and AI recommendations",
+      "executor": "script",
+      "plugin": "script-container",
+      "script": {
+        "inlineScript": "import json\nfrom datetime import datetime\n\n# Read input data\nwith open('/output/input.json', 'r') as f:\n    assessment_data = json.load(f)\n\n# Extract data from assessment\nassessment = assessment_data.get('assessment', {})\nmetrics = assessment_data.get('metrics', {})\nanalysis = assessment_data.get('analysis', {})\nrecommendation = assessment_data.get('recommendation', {})\n\n# Generate standard validation report\nreport = f\"\"\"# R Package Validation Report\n\n**Package:** {assessment_data.get('full_name', 'N/A')}\n**Assessment Date:** {datetime.now().strftime('%Y-%m-%d %H:%M:%S UTC')}\n**Intended Use:** {assessment_data.get('intended_use', 'N/A')}\n**Language:** {assessment_data.get('language', 'N/A')}\n\n## Executive Summary\n\n**Overall Score:** {assessment.get('overall_score', 'N/A')}/10\n**Recommendation:** {recommendation.get('decision', 'N/A')} ({recommendation.get('confidence', 'N/A')} confidence)\n\n{recommendation.get('summary', 'No summary available.')}\n\n## Assessment Scores\n\n| Category | Score | Details |\n|----------|-------|----------|\n| **Popularity** | {assessment.get('popularity_score', 'N/A')}/10 | ⭐ {metrics.get('stars', 0):,} stars, 🍴 {metrics.get('forks', 0):,} forks |\n| **Maintenance** | {assessment.get('maintenance_score', 'N/A')}/10 | Last updated {metrics.get('days_since_update', 'N/A')} days ago |\n| **Quality** | {assessment.get('quality_score', 'N/A')}/10 | Code quality and documentation |\n| **Security** | {assessment.get('security_score', 'N/A')}/10 | Security and licensing assessment |\n| **Suitability** | {assessment.get('suitability_score', 'N/A')}/10 | Fit for intended R use case |\n\n## Repository Metrics\n\n- **Contributors:** 👥 {metrics.get('contributors', 0)}\n- **Open Issues:** 🐛 {metrics.get('open_issues', 0)}\n- **Releases:** 📦 {metrics.get('releases_count', 0)}\n- **License:** {assessment_data.get('license', 'Not specified')}\n- **Size:** {assessment_data.get('size_kb', 0):,} KB\n- **Created:** {assessment_data.get('created_at', 'N/A')[:10] if assessment_data.get('created_at') else 'N/A'}\n- **Archived:** {'Yes' if assessment_data.get('archived') else 'No'}\n\n## Analysis\n\n### Strengths\n{''.join([f'- {strength}\\n' for strength in analysis.get('strengths', [])])}\n\n### Concerns\n{''.join([f'- {concern}\\n' for concern in analysis.get('concerns', [])])}\n\n### Risk Factors\n{''.join([f'- {risk}\\n' for risk in analysis.get('risk_factors', [])])}\n\n### R-Specific Notes\n{''.join([f'- {note}\\n' for note in analysis.get('r_specific_notes', [])])}\n\n## Recommendation Details\n\n**Decision:** {recommendation.get('decision', 'N/A')}\n**Confidence Level:** {recommendation.get('confidence', 'N/A')}\n\n{recommendation.get('summary', '')}\n\"\"\"\n\n# Add conditions if present\nif recommendation.get('conditions'):\n    report += \"\\n### Conditions for Approval\\n\"\n    for condition in recommendation.get('conditions', []):\n        report += f\"- {condition}\\n\"\n\n# Add alternatives if present\nif recommendation.get('alternatives'):\n    report += \"\\n### Alternative R Packages\\n\"\n    for alternative in recommendation.get('alternatives', []):\n        report += f\"- {alternative}\\n\"\n\nreport += \"\\n## Reviewer Notes\\n\\n_[Space for reviewer comments and final decision]_\\n\"\n\n# Prepare result with both structured data and formatted report\nresult = {\n    'report_text': report,\n    'assessment_summary': {\n        'package_name': assessment_data.get('full_name'),\n        'overall_score': assessment.get('overall_score'),\n        'recommendation': recommendation.get('decision'),\n        'confidence': recommendation.get('confidence'),\n        'key_metrics': {\n            'stars': metrics.get('stars'),\n            'days_since_update': metrics.get('days_since_update'),\n            'contributors': metrics.get('contributors'),\n            'releases': metrics.get('releases_count')\n        }\n    }\n}\n\nwith open('/output/result.json', 'w') as f:\n    json.dump(result, f, indent=2)",
+        "runtime": "python"
+      }
+    },
+    {
+      "id": "review-validation-report",
+      "name": "Review Validation Report",
+      "type": "decision",
+      "description": "Human reviewer examines the validation report and makes final approval decision",
+      "verdicts": {
+        "reject": {
+          "target": "done",
+          "label": "Reject Package",
+          "intent": "danger",
+          "requiresComment": true
+        },
+        "approve": {
+          "target": "done",
+          "label": "Approve Package",
+          "intent": "success"
+        },
+        "reassess": {
+          "target": "assess-package-quality",
+          "label": "Request Re-assessment",
+          "intent": "warning",
+          "requiresComment": true
+        }
+      },
+      "executor": "human"
+    },
+    {
+      "id": "done",
+      "name": "Done",
+      "type": "terminal",
+      "executor": "human"
+    }
+  ],
+  "transitions": [
+    {
+      "from": "fetch-github-metrics",
+      "to": "assess-package-quality"
+    },
+    {
+      "from": "assess-package-quality",
+      "to": "generate-validation-report"
+    },
+    {
+      "from": "generate-validation-report",
+      "to": "review-validation-report"
+    },
+    {
+      "from": "review-validation-report",
+      "to": "done"
+    },
+    {
+      "from": "review-validation-report",
+      "to": "assess-package-quality"
+    }
+  ]
+}
+

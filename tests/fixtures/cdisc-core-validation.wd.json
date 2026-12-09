@@ -1,0 +1,67 @@
+{
+  "name": "cdisc-core-validation",
+  "namespace": "appsilon",
+  "title": "CDISC CORE Validation",
+  "description": "Upload clinical datasets, validate them with the CDISC CORE rules engine, and have a reviewer accept the conformance report or ask for corrected data.",
+  "preamble": "CDISC terms (SDTM, SDTMIG, define.xml, controlled terminology, CORE rule IDs) are technical workflow content.",
+  "env": {
+    "CDISC_LIBRARY_API_KEY": "{{CDISC_LIBRARY_API_KEY}}",
+    "OPENROUTER_API_KEY": "{{OPENROUTER_API_KEY}}",
+    "ANTHROPIC_BASE_URL": "https://openrouter.ai/api"
+  },
+  "roles": ["data-manager", "reviewer"],
+  "steps": [
+    {
+      "id": "upload-datasets",
+      "name": "Upload Datasets",
+      "type": "creation",
+      "executor": "human",
+      "allowedRoles": ["data-manager"],
+      "description": "Upload one .xpt or .sas7bdat file per dataset, named after it (dm.xpt, ae.xpt, suppae.xpt), and optionally a Define-XML 2.x define.xml.",
+      "ui": {
+        "component": "file-upload",
+        "config": {
+          "acceptedTypes": [".xpt", ".sas7bdat", ".xml", "application/octet-stream", "application/xml", "text/xml"],
+          "minFiles": 1,
+          "maxFiles": 200
+        }
+      }
+    },
+    {
+      "id": "validate",
+      "name": "Validate with CDISC CORE",
+      "type": "creation",
+      "executor": "agent",
+      "plugin": "claude-code-agent",
+      "agentId": "cdisc-core-validator",
+      "autonomyLevel": "L4",
+      "description": "Runs CDISC CORE against SDTMIG 3.4 on the uploads. Output: { standard, version, datasets[], defineXml, cacheRefreshed, ruleStatusCounts, issueCount, issueSummary[], notes[], report }, plus core-report.xlsx and core-report.json.",
+      "agent": {
+        "prompt": "Validate the uploaded datasets against SDTMIG 3.4 with the cdisc-core skill.",
+        "timeoutMinutes": 30
+      }
+    },
+    {
+      "id": "review-report",
+      "name": "Review Conformance Report",
+      "type": "review",
+      "executor": "human",
+      "allowedRoles": ["reviewer"],
+      "description": "Open core-report.xlsx from the validate step. Accept, or send the delivery back for corrected datasets.",
+      "verdicts": {
+        "approve": { "target": "done", "label": "Accept", "intent": "success" },
+        "revise": { "target": "upload-datasets", "label": "Request corrected datasets", "intent": "warning", "requiresComment": true }
+      }
+    },
+    {
+      "id": "done",
+      "name": "Done",
+      "type": "terminal",
+      "executor": "human"
+    }
+  ],
+  "transitions": [
+    { "from": "upload-datasets", "to": "validate" },
+    { "from": "validate", "to": "review-report" }
+  ]
+}
