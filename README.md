@@ -24,7 +24,7 @@ The first run asks for your name and which model to use. Workflows and runs are 
 - **Skills:** give an agent step a skill and it runs commands, uses files and calls APIs, with every action recorded.
 - **Runs in the background:** quit and your terminal is free at once; the run carries on and waits for your review.
 - **An audit record:** each run leaves a tamper-evident trail and a self-contained HTML report.
-- **Mediforce workflows:** `force import` brings one in, with its skills, as a workflow you can run, and edit when its steps allow.
+- **Mediforce workflows:** `force import` brings one in, with its skills, as a workflow you can run. One the designer can't fully show is protected until you press `u`; Force then says what the rewrite changes and keeps the original.
 
 ![The audit report](src/force/screenshots/report.png)
 

@@ -116,6 +116,8 @@ Press `ctrl+n` on the home screen.
 
 `ctrl+s` saves a new workflow into its own folder, with the workflow file and a prepared agent output, so it runs straight away even with no model key. A workflow written by hand or by another tool shows in the list and can be run. If it holds something the designer has no form for, it is protected: it runs exactly as written and cannot be edited by accident. Press `u` on it to unlock it. Force shows what the rewrite changes (for example, a review with its own choices gets approve, send back and reject), and when you agree it rewrites the workflow so every step is editable and keeps the original beside it as `workflow.original.json`. A workflow with a step that has no equivalent at all stays protected.
 
+![Unlocking a protected workflow: what the rewrite changes, before you agree](screenshots/unlock.svg)
+
 ## Branching
 
 Steps run top to bottom unless a step says otherwise. To branch, edit a step and fill in "where next", one rule per line:

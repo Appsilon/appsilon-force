@@ -8,6 +8,7 @@ needs Google Chrome; without Chrome that one is skipped and the existing file is
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import shutil
 import subprocess
@@ -77,6 +78,15 @@ async def capture(root: Path) -> Path | None:
         await pilot.pause()
         app.save_screenshot("step-form.svg", path=str(OUT))
 
+    app = app_for()
+    async with app.run_test(size=SIZE) as pilot:
+        await pilot.pause()
+        app.query_one("#workflows").choose(4)
+        await app._show(app.paths[3])
+        await pilot.press("u")
+        await pilot.pause()
+        app.save_screenshot("unlock.svg", path=str(OUT))
+
     app = HomeApp(root=root, generator=lambda request, previous: None, theme_name="light")  # type: ignore[arg-type, return-value]
     app.title = "force"
     async with app.run_test(size=SIZE) as pilot:
@@ -114,6 +124,7 @@ async def capture(root: Path) -> Path | None:
 
 def main() -> None:
     from force.examples import EXAMPLES, write_example
+    from force.importer import import_workflow
 
     for name in ("FORCE_MODEL", "OPENROUTER_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY"):
         os.environ.pop(name, None)
@@ -131,6 +142,9 @@ def main() -> None:
         (skill / "force.toml").write_text(SAMPLE_TOOLS, encoding="utf-8")
         for number, example in enumerate(EXAMPLES, start=1):
             write_example(example, root / f"{number}-{example.slug}")
+        imported = json.loads((Path(__file__).parent.parent / "tests" / "fixtures" / "package-validation.wd.json").read_text(encoding="utf-8"))
+        (root / "4-package-validation").mkdir()
+        (root / "4-package-validation" / "workflow.wd.json").write_text(json.dumps(import_workflow(imported).workflow), encoding="utf-8")
         report = asyncio.run(capture(root))
         chrome = next((path for path in CHROME if path != "" and Path(path).exists()), None)
         if report is not None and chrome is not None:
