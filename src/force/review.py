@@ -38,7 +38,8 @@ def ask_for_verdict(step: Step, payload: dict[str, Any]) -> tuple[str, str]:
     choices = list(step.verdicts.keys())
     verdict_name = ""
     while verdict_name not in choices:
-        verdict_name = typer.prompt(f"\nDecision ({' / '.join(choices)})").strip().lower()
+        typed = typer.prompt(f"\nDecision ({' / '.join(choices)})").strip().lower()
+        verdict_name = next((choice for choice in choices if choice.lower() == typed), "")
     comment = ""
     if step.verdicts[verdict_name].requiresComment is True:
         while comment == "":
