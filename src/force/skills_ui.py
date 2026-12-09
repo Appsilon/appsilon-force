@@ -10,13 +10,16 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets import Markdown, Static
 
-from force.agentic import Skill, find_skills
+from force.agentic import AgentStop, Skill, find_skills
 from force.environments import SPEC_NAME, SkillSetupError, install
 from force.ui import Key, Picker
 
 
 def tools_state(skill: Skill) -> str:
-    environment = skill.environment
+    try:
+        environment = skill.environment
+    except AgentStop:
+        return "its force.toml cannot be read"
     if environment is None:
         return "needs no tools"
     return "tools installed" if environment.ready else "tools not installed"
@@ -75,8 +78,12 @@ class SkillsScreen(ModalScreen[None]):
         skill = self._chosen()
         if skill is None:
             return
-        environment = skill.environment
         facts = Text.assemble((skill.description or "No description.", ""), (f"\n\nfile: {skill.path}", "dim"))
+        try:
+            environment = skill.environment
+        except AgentStop as unreadable:
+            environment = None
+            facts.append(f"\n{unreadable}", style="red")
         text = f"## What it tells the agent\n\n{skill.body}"
         if environment is not None:
             facts.append(f"\ntools: {environment.path}  ({'installed' if environment.ready else 'not installed'})", style="dim")

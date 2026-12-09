@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import shutil
+import time
 import webbrowser
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -34,6 +35,7 @@ from force.draft import (
 from force.agentic import AgentStop, find_skills, skills_for, uses_tools
 from force.audit import read_events
 from force.worker import ALIVE, PROGRESS, is_alive, start_worker
+from force import worker
 from force.examples import find_example, write_example
 from force.skills_ui import SkillsScreen
 from force.definition import WorkflowDefinition
@@ -108,6 +110,7 @@ class Run:
     seen: int = 0
 
 
+    silent_since: float | None = None
 class ChoiceScreen(ModalScreen[str | None]):
     """Asks one question. Each choice is a label, the key that picks it, and the value it returns."""
 
@@ -446,7 +449,13 @@ class HomeApp(ForceApp[None]):
         summary.display = note != ""
         flow = self.query_one("#flow", Flow)
         if self.draft is None and self.path is not None:
-            definition, _ = load_definition(self.path)
+            try:
+                definition, _ = load_definition(self.path)
+            except (OSError, ValueError) as unreadable:
+                title.update(self.path.parent.name)
+                asks.update("This workflow file cannot be read.")
+                flow.set_items([Text(str(unreadable)[:600], style="red")], enabled=False)
+                return
             title.update(definition.title or definition.name)
             asks.update("Made outside the designer, so it can be run here but not edited.")
             lines = []
@@ -889,7 +898,11 @@ class HomeApp(ForceApp[None]):
         if path is None:
             self.notify("Save the workflow first (ctrl+s), then run it.", severity="warning")
             return
-        definition, definition_hash = load_definition(path)
+        try:
+            definition, definition_hash = load_definition(path)
+        except (OSError, ValueError) as unreadable:
+            self.notify(f"This workflow file cannot be read: {str(unreadable)[:300]}", severity="error", timeout=8)
+            return
         problems = find_problems(definition)
         if len(problems) > 0:
             self.notify("\n".join(problems), severity="error", timeout=8)
@@ -923,7 +936,6 @@ class HomeApp(ForceApp[None]):
         except AgentStop as stop:
             self.notify(str(stop), severity="error", timeout=10)
             return False
-        missing = sorted({skill.name for skill in needed if skill.environment is not None and skill.environment.ready is False})
         if len(missing) == 0:
             return True
         self.notify(f"Install the tools for {', '.join(missing)} first: pick the skill and press i. Then run again.", severity="warning", timeout=10)
@@ -934,7 +946,11 @@ class HomeApp(ForceApp[None]):
         """Read what each working run's background process has written since the last look, and adopt runs begun elsewhere."""
         changed = self._adopt_runs()
         for run in [run for run in self.runs if run.state == "running" and run.run_dir is not None]:
-            gone = is_alive(run.run_dir) is False
+            if is_alive(run.run_dir):
+                run.silent_since = None
+            elif run.silent_since is None:
+                run.silent_since = time.monotonic()
+            gone = run.silent_since is not None and time.monotonic() - run.silent_since >= worker.GONE_AFTER_SECONDS
             progress = run.run_dir / PROGRESS
             lines = progress.read_text(encoding="utf-8").split("\n")[:-1] if progress.exists() else []
             for line in lines[run.seen:]:
@@ -942,11 +958,13 @@ class HomeApp(ForceApp[None]):
                 changed = True
                 note = json.loads(line)
                 if note["event"] == "waiting":
-                    await self._needs_review(run, run.run_dir)
+                    if run.seen == len(lines) and (run.run_dir / "state.json").exists() and not (run.run_dir / "decision.json").exists():
+                        await self._needs_review(run, run.run_dir)
                 elif note["event"] == "ended":
                     await self._finished(run, Path(note["report"]) if note["report"] else None, note["status"])
                 else:
                     self._progress(run, note)
+            missing = sorted({skill.name for skill in needed if skill.environment is not None and skill.environment.ready is False})
             if gone and run.state == "running" and run.seen == len(lines):
                 changed = True
                 await self._finished(run, None, "failed: the run stopped without saying why")
