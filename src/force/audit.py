@@ -47,7 +47,8 @@ def read_events(path: Path) -> list[dict[str, Any]]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip() != ""]
 
 
-def verify_chain(events: list[dict[str, Any]]) -> bool:
+def verify_chain(events: list[dict[str, Any]], head_hash: str | None = None) -> bool:
+    """True when no event was changed. With the head hash a finished run saved, also true only if none was cut off the end."""
     previous_hash = GENESIS_HASH
     for event in events:
         claimed_hash = event.get("hash")
@@ -57,4 +58,4 @@ def verify_chain(events: list[dict[str, Any]]) -> bool:
         if _event_hash(body) != claimed_hash:
             return False
         previous_hash = claimed_hash
-    return True
+    return head_hash is None or previous_hash == head_hash

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -9,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from force.config import apply_credentials
-from force.definition import Step, WorkflowDefinition, load_definition
+from force.definition import Step, load_definition
 from force.engine import resume_workflow, run_workflow
 from force.executors import Paused
 from force.report import write_report
@@ -51,6 +52,12 @@ def work(run_dir: Path) -> None:
     Each step's progress is added to progress.jsonl for the home screen to read. The last line says how it ended:
     waiting at a review, or finished with a status and a report.
     """
+    resuming = (run_dir / "state.json").exists()
+    if resuming:
+        try:
+            os.replace(run_dir / "decision.json", run_dir / "decision.taken")
+        except FileNotFoundError:
+            return  # another worker took this decision first, and the run is theirs
     apply_credentials()
     stopped = threading.Event()
 
@@ -67,9 +74,9 @@ def work(run_dir: Path) -> None:
         raise Paused
 
     try:
-        if (run_dir / "state.json").exists():
-            order = json.loads((run_dir / "decision.json").read_text(encoding="utf-8"))
-            (run_dir / "decision.json").unlink()
+        if resuming:
+            order = json.loads((run_dir / "decision.taken").read_text(encoding="utf-8"))
+            (run_dir / "decision.taken").unlink()
             decisions = [(str(order["verdict"]), str(order["comment"]))]
             resume_workflow(run_dir, False, order["reviewer"], order["model"], on_progress,
                             lambda step, payload: decisions.pop() if decisions else pause(step, payload))
@@ -81,9 +88,7 @@ def work(run_dir: Path) -> None:
         if (run_dir / "state.json").exists():
             _note(run_dir, "waiting")
             return
-        kept = WorkflowDefinition.model_validate(json.loads((run_dir / "workflow.wd.json").read_text(encoding="utf-8")))
-        lookup = {step.id: {"name": step.name, "description": step.description, "executor": step.executor} for step in kept.steps}
-        report = write_report(run_dir, lookup)
+        report = write_report(run_dir)
         status = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))["status"]
         _note(run_dir, "ended", status=status, report=str(report))
     except Exception as error:

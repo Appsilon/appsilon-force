@@ -11,9 +11,9 @@ from pathlib import Path
 from typing import Any, Callable
 
 from force.agentic import workflow_env
-from force.audit import AuditTrail
+from force.audit import AuditTrail, read_events
 from force.definition import Step, WorkflowDefinition
-from force.executors import Paused, StepContext, StepFailure, load_executors
+from force.executors import Paused, StepContext, load_executors
 
 MAX_VISITS_PER_STEP = 5
 PINNED_PACKAGES = ["appsilon-force", "pydantic", "textual", "typer", "jinja2"]
@@ -207,11 +207,14 @@ def _drive(
             on_progress("stopped", step, {})
             status = "stopped"
             break
-        except StepFailure as failure:
+        except Exception as failure:
             audit.append("step.failed", step.id, {"error": str(failure)})
             on_progress("failed", step, {"error": str(failure)})
             status = "failed"
             break
+        if kind == "human" and read_events(audit.path)[-1]["hash"] != audit.last_hash:
+            on_progress("failed", step, {"error": "this run was carried forward somewhere else while it waited here, so this decision was not used"})
+            return run_dir
         duration_seconds = round(time.monotonic() - clock_start, 2)
         (run_dir / "state.json").unlink(missing_ok=True)
 

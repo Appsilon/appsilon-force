@@ -121,13 +121,6 @@ def _load_or_exit(file: Path) -> tuple[WorkflowDefinition, str]:
     return definition, definition_hash
 
 
-def _step_lookup(definition: WorkflowDefinition) -> dict[str, dict[str, str]]:
-    return {
-        step.id: {"name": step.name, "description": step.description, "executor": step.executor}
-        for step in definition.steps
-    }
-
-
 def _print_progress(event: str, step: Step, details: dict[str, Any]) -> None:
     if event == "started":
         attempt = details.get("attempt", 1)
@@ -492,7 +485,7 @@ def run(
         model_override=str(current["model"]),
         on_progress=_print_progress,
     )
-    report_path = write_report(run_dir, _step_lookup(definition))
+    report_path = write_report(run_dir)
     status = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))["status"]
     console.print(f"\nOutcome: [bold]{status}[/bold]")
     console.print(f"Run folder: {run_dir}")
@@ -508,7 +501,8 @@ def run(
 def verify(run_dir: Path = typer.Argument(..., help="A run folder")) -> None:
     """Check that a run's audit trail has not been altered."""
     events = read_events(run_dir / "audit.jsonl")
-    if verify_chain(events) is True:
+    manifest = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
+    if len(events) > 0 and verify_chain(events, manifest.get("auditHeadHash")) is True:
         console.print(f"[{GREEN}]Intact.[/{GREEN}] {len(events)} events, head hash {events[-1]['hash'][:16]}.")
         return
     console.print("[red]Broken.[/red] The audit trail was changed after it was written.")
@@ -521,10 +515,7 @@ def report(
     open_report: bool = typer.Option(False, "--open", help="Open the audit report in the browser"),
 ) -> None:
     """Rebuild the HTML audit report for a run."""
-    manifest = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
-    workflow_file = Path(manifest["workflowFile"])
-    lookup = _step_lookup(load_definition(workflow_file)[0]) if workflow_file.exists() else {}
-    report_path = write_report(run_dir, lookup)
+    report_path = write_report(run_dir)
     console.print(f"Audit report: {report_path}")
     if open_report is True:
         webbrowser.open(report_path.resolve().as_uri())

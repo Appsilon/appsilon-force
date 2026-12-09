@@ -186,7 +186,7 @@ def _step_rows(events: list[dict[str, Any]], step_lookup: dict[str, dict[str, st
         data = event["data"]
         known = step_lookup.get(event["step"], {})
         result = data.get("result", {})
-        is_review = "verdict" in result
+        is_review = known.get("executor") == "human" and "verdict" in result
         rows.append(
             {
                 "name": known.get("name", event["step"]),
@@ -211,11 +211,13 @@ def _step_rows(events: list[dict[str, Any]], step_lookup: dict[str, dict[str, st
     return rows
 
 
-def write_report(run_dir: Path, step_lookup: dict[str, dict[str, str]]) -> Path:
+def write_report(run_dir: Path) -> Path:
     manifest = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
     events = read_events(run_dir / "audit.jsonl")
-    steps = _step_rows(events, step_lookup)
-    chain_ok = verify_chain(events)
+    kept = run_dir / "workflow.wd.json"
+    kept_steps = json.loads(kept.read_text(encoding="utf-8")).get("steps", []) if kept.exists() else []
+    steps = _step_rows(events, {step["id"]: step for step in kept_steps})
+    chain_ok = verify_chain(events, manifest.get("auditHeadHash"))
     manifest["startedAt"] = _readable_time(manifest["startedAt"])
     for event in events:
         event["timestamp"] = _readable_time(event["timestamp"])
