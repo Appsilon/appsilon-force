@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -225,21 +226,29 @@ def _http(arguments: dict[str, Any], env: dict[str, str]) -> tuple[str, str]:
         return "refused", "Only http and https addresses can be called."
     headers = {name: fill(str(value)) for name, value in dict(arguments.get("headers") or {}).items()}
     body = fill(str(arguments["body"])).encode("utf-8") if arguments.get("body") else None
-    request = urllib.request.Request(url, data=body, headers=headers, method=str(arguments.get("method", "GET")).upper())
     try:
+        request = urllib.request.Request(url, data=body, headers=headers, method=str(arguments.get("method", "GET")).upper())
         with urllib.request.urlopen(request, timeout=60) as response:
             return str(response.status), response.read(200_000).decode("utf-8", errors="replace")
     except urllib.error.HTTPError as error:
         return str(error.code), error.read(20_000).decode("utf-8", errors="replace")
-    except (urllib.error.URLError, TimeoutError, OSError) as error:
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError, http.client.HTTPException) as error:
         return "failed", str(error)
 
 
-def _use(name: str, arguments: dict[str, Any], workspace: Workspace) -> tuple[str, dict[str, Any]]:
+def _without_secrets(text: str, env: dict[str, str]) -> str:
+    """Put {{NAME}} back wherever one of the workflow's secret values appears, so it reaches neither the model nor the record."""
+    for name, value in env.items():
+        if len(value) >= 6:
+            text = text.replace(value, f"{{{{{name}}}}}")
+    return text
+
+
+def _use(name: str, arguments: dict[str, Any], workspace: Workspace, seconds_left: float) -> tuple[str, dict[str, Any]]:
     """Carry out one tool call. Returns what the model is told, and the line kept in the audit trail."""
     started = time.monotonic()
     if name == "run_command":
-        code, output = workspace.run(str(arguments["command"]), int(arguments.get("timeout_seconds") or 600))
+        code, output = workspace.run(str(arguments["command"]), max(1, int(min(int(arguments.get("timeout_seconds") or 600), seconds_left))))
         told, record = f"exit code {code}\n{output}", {"did": str(arguments["command"]), "outcome": f"exit {code}"}
     elif name == "read_file":
         told, record = workspace.read(str(arguments["path"])), {"did": f"read {arguments['path']}", "outcome": "ok"}
@@ -252,9 +261,6 @@ def _use(name: str, arguments: dict[str, Any], workspace: Workspace) -> tuple[st
         record = {"did": f"{str(arguments.get('method', 'GET')).upper()} {arguments['url']}", "outcome": f"status {status}"}
     else:
         told, record = f"There is no tool called {name}.", {"did": name, "outcome": "unknown tool"}
-    for secret_name, value in workspace.env.items():
-        if len(value) >= 6:
-            told = told.replace(value, f"{{{{{secret_name}}}}}")
     return _clip(told), {"tool": name, **record, "seconds": round(time.monotonic() - started, 1)}
 
 
@@ -313,9 +319,10 @@ def run_with_tools(
         for call in calls:
             try:
                 arguments = json.loads(call["function"].get("arguments") or "{}")
-                told, record = _use(call["function"]["name"], arguments, workspace)
-            except (ValueError, KeyError, OSError, subprocess.SubprocessError) as error:
+                told, record = _use(call["function"]["name"], arguments, workspace, deadline - time.monotonic())
+            except (ValueError, KeyError, OSError, subprocess.SubprocessError, http.client.HTTPException) as error:
                 told, record = f"That call failed: {error}", {"tool": call["function"]["name"], "did": "call failed", "outcome": str(error)[:200], "seconds": 0}
+            told, record["outcome"] = _without_secrets(told, env), _without_secrets(record["outcome"], env)
             actions.append(record)
             shown = record["did"].replace(str(step_dir), "<output>")
             for number, folder in enumerate(uploads):

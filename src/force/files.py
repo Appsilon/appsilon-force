@@ -27,7 +27,7 @@ def _resolve(candidate: str, bases: list[Path]) -> Path | None:
 
 def find_paths(text: str, bases: list[Path]) -> list[Path]:
     """Files and folders named in the text: the whole text, or any word with a slash, a dot or a leading @ or ~."""
-    words = [text] + [word for word in text.split() if any(mark in word for mark in "/.@~")]
+    words = [text] + [word for word in text.split() if any(mark in word.rstrip(".,") for mark in "/.@~")]
     found: list[Path] = []
     for word in words:
         path = _resolve(word, bases) or _resolve(word.rstrip("."), bases)
