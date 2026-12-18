@@ -28,3 +28,6 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/force"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"CHANGELOG.md" = "force/CHANGELOG.md"

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -214,3 +215,15 @@ def test_a_command_timeout_sent_as_text_is_still_a_number(tmp_path: Path) -> Non
     told, _ = _use("run_command", {"command": "true", "timeout_seconds": "30"}, workspace, 100.0)
 
     assert "waited 30" in told
+
+
+def test_the_changelog_has_a_section_for_the_current_version_and_one_for_what_is_next() -> None:
+    from force.docs import build_docs
+
+    root = Path(__file__).parent.parent
+    version = re.search(r'^version = "([^"]+)"', (root / "pyproject.toml").read_text(encoding="utf-8"), re.MULTILINE).group(1)
+    changelog = (root / "CHANGELOG.md").read_text(encoding="utf-8")
+
+    assert "## [Unreleased]" in changelog
+    assert f"## [{version}]" in changelog, f"add a section for {version} to CHANGELOG.md"
+    assert 'id="changelog"' in build_docs()

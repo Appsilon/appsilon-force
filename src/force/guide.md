@@ -4,13 +4,13 @@ Human-in-the-lead AI workflows on your own machine. Run a workflow with a script
 
 Force reads a subset of the [Mediforce](https://mediforce.ai) workflow format, so a workflow written for Force runs on Mediforce.
 
-## Getting started and the home screen
+## Getting Started And The Home Screen
 
 ```bash
 uv tool install git+https://github.com/Appsilon/appsilon-force
 ```
 
-Force is not on PyPI yet, so it installs from its repository, which you need access to. `pipx install git+https://github.com/Appsilon/appsilon-force` works too.
+Force is not on PyPI yet, so it installs from its repository. `pipx install git+https://github.com/Appsilon/appsilon-force` works too.
 
 ```bash
 force
@@ -51,7 +51,7 @@ The example reads a small synthetic adverse event listing, summarises it by CTCA
 
 ![A run waiting for review, with the work to check and the decision keys](screenshots/review.svg)
 
-## First run and settings
+## First Run And Settings
 
 The first time you run `force` in a terminal it opens the preferences screen: your name for the audit trail, the folder your workflows are kept in, light or dark theme, which model agent steps should use and its key, and whether to open the report after each run. Save with `ctrl+s`. `force settings` opens the same screen whenever you want to change something, and `force settings --show` prints the settings.
 
@@ -85,7 +85,7 @@ With no key set, or with `--simulate`, the agent step uses the prepared output i
 | `force verify <run-folder>` | Checks that the audit trail has not been altered |
 | `force report <run-folder>` | Rebuilds the HTML report |
 
-## What a run leaves behind
+## What A Run Leaves Behind
 
 Runs are kept in the folder their workflow lives in, so for a workflow in your Force folder:
 
@@ -100,7 +100,7 @@ Runs are kept in the folder their workflow lives in, so for a workflow in your F
 
 ![The audit report a run leaves behind](screenshots/report.png)
 
-## Making a workflow
+## Making A Workflow
 
 Press `ctrl+n` on the home screen.
 
@@ -133,7 +133,7 @@ A condition can use the step's own result as `output.<field>` and the run's inpu
 
 In the step list, a step that branches is followed by its branches side by side, each a column of smaller cards headed by its condition, and the list returns to full width where they rejoin. Up and down move along a branch, left and right move between branches, and at the outer edge left and right change panel as usual. Branches that do not sit neatly between the deciding step and a rejoin point, such as a jump backwards, are shown as rules written under the step instead. The AI adds branches when your description calls for them. These are stored as `when` conditions on transitions, the same as Mediforce.
 
-## Giving a workflow its inputs
+## Giving A Workflow Its Inputs
 
 A workflow can list what it needs from you, such as a few words, a file path or a study id. In the designer, pressing `i` edits that list, and the AI adds inputs itself when your description calls for them. They are stored as `triggerInput`, the same field Mediforce uses.
 
@@ -153,7 +153,7 @@ force run workflow.wd.json --input values.json
 
 Values after the file name fill the listed inputs in order, and anything left over joins the last one. Scripts read inputs under `input` in the file named by `FORCE_INPUT`; agents see them under `input` too. The inputs are shown in the audit report.
 
-## Showing an agent your data
+## Showing An Agent Your Data
 
 Name a file or folder and the agent sees what is in it. This works in three places:
 
@@ -165,7 +165,7 @@ Paths are looked up from the folder you opened Force in, then from the workflow'
 
 What gets sent is limited: text files only, the first 6,000 characters of each and 30,000 in total, and never hidden files or anything under a hidden folder (so not `.env` or your Force settings). The files an agent was shown are recorded in the audit trail with a hash of each. Script steps are not given file contents; a script opens the path itself.
 
-## Skills: agents that run commands and call APIs
+## Skills: Agents That Run Commands And Call APIs
 
 A skill is a folder holding a `SKILL.md`: instructions for doing one job, such as running a validation tool or calling a service. It is the same format Mediforce and Claude Code use, so a skill written for either works here.
 
@@ -206,7 +206,7 @@ What to know before you run one:
 
 With no model key, or with `--simulate`, the step uses its prepared output like any other agent step and runs nothing.
 
-## Skill environments: installing what a skill needs
+## Skill Environments: Installing What A Skill Needs
 
 A skill can state the tool it needs in a `force.toml` beside its `SKILL.md`. Force then installs that tool once, into a folder of its own, and every run of the skill uses it.
 
@@ -247,7 +247,7 @@ This keeps tools apart, not behaviour: a skill's commands still run as you. Inst
 
 If you already have a tool installed, you can point Force at it instead by setting `FORCE_PATHS="/opt/core=/path/to/the/tool"` when you run.
 
-## Isolation model
+## Isolation Model
 
 This is what Force keeps apart and what it does not. Everything in the first list works the same way on macOS, Linux and Windows, because it is done by Force itself and not by the operating system.
 
@@ -273,13 +273,13 @@ Force has no sandbox, by design. It runs your workflows the way you would run th
 
 Two things differ by system. Agent commands are run with `bash`, so on Windows they need Git Bash or WSL. Saved model keys are kept in a file only you can read on macOS and Linux; on Windows the file relies on your user profile's own protection.
 
-## What an agent step must return
+## What An Agent Step Must Return
 
 An agent step can list the fields its reply must have, as `agent.outputSchema` in the workflow file. This is the same field Mediforce uses. In the designer, an agent step's form has a "What it must return" box, one field per line as `name (type): what it is`, and the AI fills it in when it draws a workflow.
 
 Force checks every agent reply before the run continues: the listed fields must be there with the right types, and `confidence` (0 to 1) and `confidence_rationale` are always required. If a reply does not fit, the model is told what was wrong and gets one more try; after that the step fails with the reason.
 
-## Bringing a workflow from Mediforce
+## Bringing A Workflow From Mediforce
 
 `force import` reads a Mediforce workflow file and writes a folder Force can run: the workflow, its skills, and a report of what changed.
 

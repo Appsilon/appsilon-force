@@ -952,7 +952,7 @@ def test_docs_page_carries_its_screenshots_inside_it() -> None:
     named = set(re.findall(r"\]\(screenshots/([A-Za-z0-9._-]+)\)", GUIDE.read_text(encoding="utf-8")))
     assert len(named) >= 4 and all((GUIDE.parent / "screenshots" / name).exists() for name in named)
     assert 'src="screenshots/' not in page
-    assert page.count('src="data:image/') == len(named)
+    assert page.count('src="data:image/') == len(named) + 1  # the banner above the guide
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="agent commands are run with bash")

@@ -39,3 +39,23 @@ jobs:
 
       - name: Run the test suite
         run: python -m pytest -q
+
+  changelog:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: A change that adds or fixes something has a changelog line
+        env:
+          FIRST: ${{ github.event.pull_request.base.sha || github.event.before }}
+          LAST: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          if git log --format=%s "$FIRST..$LAST" | grep -qE '^(feat|fix)'; then
+            git diff --name-only "$FIRST" "$LAST" | grep -qx CHANGELOG.md || {
+              echo "::error::These commits add or fix something, so add a line under [Unreleased] in CHANGELOG.md."
+              exit 1
+            }
+          fi

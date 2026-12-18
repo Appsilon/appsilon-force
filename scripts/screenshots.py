@@ -1,6 +1,6 @@
 """Regenerate the screenshots used in the README and the docs.
 
-Run from the repository root:  python scripts/screenshots.py
+Run from the repository root:  uv run --with pillow python scripts/screenshots.py
 The terminal screens are saved as SVG by Textual. The audit report is a web page, so its picture
 needs Google Chrome; without Chrome that one is skipped and the existing file is kept.
 """
@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -122,6 +123,32 @@ async def capture(root: Path) -> Path | None:
     return report
 
 
+def smaller_svg(svg: str) -> str:
+    """The same picture in far fewer bytes. Textual draws the background one rectangle per run of cells; one rectangle does it."""
+    cells = re.findall(r'<rect fill="(#[0-9a-f]{6})" [^>]*shape-rendering="crispEdges"/>', svg)
+    if len(cells) == 0:
+        return svg
+    background = max(set(cells), key=cells.count)
+    width, height = re.search(r'<clipPath id="[^"]*clip-terminal">\s*<rect x="0" y="0" width="([\d.]+)" height="([\d.]+)"', svg).groups()
+    svg = re.sub(rf'<rect fill="{background}" [^>]*shape-rendering="crispEdges"/>', "", svg)
+    svg = re.sub(r'(<g transform="translate\([^)]*\)" clip-path="url\(#[^"]*clip-terminal\)">)', rf'\1<rect fill="{background}" width="{width}" height="{height}"/>', svg, count=1)
+    svg = re.sub(r"<text [^>]*>(?:&#160;|\s)*</text>", "", svg)
+    svg = re.sub(r"<!--.*?-->", "", svg, flags=re.DOTALL).replace(re.search(r"terminal-\d+-", svg).group(0), "t")
+    return re.sub(r">\s+<", "><", re.sub(r"\n\s*", "\n", svg)).strip() + "\n"
+
+
+def fewer_colours(paths: list[Path]) -> None:
+    """Flat pictures need 256 colours, not millions. Needs Pillow, which Force itself does not: without it the files are left as they are."""
+    try:
+        from PIL import Image
+    except ImportError:
+        print("Pillow not found: the PNGs were not made smaller. Run with:  uv run --with pillow python scripts/screenshots.py")
+        return
+    for path in paths:
+        if path.exists():
+            Image.open(path).convert("RGB").quantize(256, dither=Image.Dither.NONE).save(path, "PNG", optimize=True)
+
+
 def main() -> None:
     from force.examples import EXAMPLES, write_example
     from force.importer import import_workflow
@@ -152,6 +179,12 @@ def main() -> None:
                             "--hide-scrollbars", report.resolve().as_uri()], capture_output=True)
         else:
             print("Chrome not found or no report: report.png was not regenerated.")
+        if chrome is not None:
+            subprocess.run([chrome, "--headless", "--disable-gpu", f"--screenshot={OUT / 'banner.png'}", "--window-size=1200,630",
+                            "--hide-scrollbars", "--force-device-scale-factor=2", (Path(__file__).parent / "banner.html").as_uri()], capture_output=True)
+    for path in sorted(OUT.glob("*.svg")):
+        path.write_text(smaller_svg(path.read_text(encoding="utf-8")), encoding="utf-8")
+    fewer_colours([OUT / "report.png", OUT / "banner.png"])
     for path in sorted(OUT.iterdir()):
         print(f"{path.stat().st_size // 1024:>5} KB  {path.name}")
 
